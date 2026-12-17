@@ -114,6 +114,24 @@ impl NativeRuntime {
         Ok(stream.canonical_json())
     }
 
+    fn semantic_stream_json(&self, input: String, entry: Option<String>) -> Result<String, Error> {
+        let ruby = ruby_handle();
+        let stream = self
+            .lexicon
+            .tokenize(&self.language, entry.as_deref(), &input)
+            .map_err(|error| runtime_error(&ruby, error.to_string()))?;
+        let loaded = self
+            .lexicon
+            .language(&self.language)
+            .ok_or_else(|| runtime_error(&ruby, format!("unknown language: {}", self.language)))?;
+        Ok(semalume::semstream::semantic_stream_canonical_json(
+            &stream,
+            &input,
+            &loaded.classification,
+            &loaded.grammar,
+        ))
+    }
+
     fn render_html(
         &self,
         input: String,
@@ -494,6 +512,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     let class = module.define_class("Runtime", ruby.class_object())?;
     class.define_singleton_method("new", function!(NativeRuntime::new, 4))?;
     class.define_method("tokenize_json", method!(NativeRuntime::tokenize_json, 2))?;
+    class.define_method("semantic_stream_json", method!(NativeRuntime::semantic_stream_json, 2))?;
     class.define_method("render_html", method!(NativeRuntime::render_html, 3))?;
     class.define_method("render_ansi", method!(NativeRuntime::render_ansi, 6))?;
     class.define_method("present_json", method!(NativeRuntime::present_json, 5))?;

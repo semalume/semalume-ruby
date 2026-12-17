@@ -52,11 +52,24 @@ end
 spec("renders scoped theme CSS") do
   css = catalog.css(theme: "github", scope: "sourcecode")
   check(css.include?("sourcecode .sl-keyword{"), "scoped role selector")
-  check(css.start_with?("sourcecode .sl-root"), "scoped root selector")
+  check(css.start_with?("sourcecode{color:"), "scoped root selector")
   unscoped = catalog.css(theme: "github")
   check(unscoped.start_with?(".sl-root"), "unscoped selector")
   check(catalog.theme_json("github").include?("semalume.theme"), "theme package loaded")
   check(catalog.theme_path("missing-theme").nil?, "unknown theme is nil")
+end
+
+spec("emits semantic stream with source identity and provenance") do
+  payload = JSON.parse(catalog.semantic_stream_json("json", '{"a": [1, true]}'))
+  check(payload["kind"] == "semalume.semantic-stream", "stream kind")
+  check(payload["schema_version"] == "1.0.0", "stream schema")
+  check(payload["language"] == "json", "stream language")
+  check(payload["source"]["byte_length"] == 16, "stream byte length")
+  check(payload["source"]["sha256"].start_with?("sha256:"), "stream source hash")
+  check(payload["provenance"]["engine_name"] == "semalume-rs", "stream engine")
+  check(payload["provenance"]["semantics_checksum"].start_with?("sha256:"), "stream pin")
+  check(payload["id"].start_with?("sha256:"), "stream id")
+  check(payload["tokens"].sum { |token| token["length"] } == 16, "stream coverage")
 end
 
 puts "catalog specs: #{failures.zero? ? 'all passed' : "#{failures} failed"}"

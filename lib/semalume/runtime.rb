@@ -52,6 +52,10 @@ module Semalume
       TokenStream.new(JSON.parse(payload), payload)
     end
 
+    def semantic_stream_json(input, entry: nil)
+      @native.semantic_stream_json(input, entry || @entry)
+    end
+
     def render_html(input, theme_json:, entry: nil)
       @native.render_html(input, theme_json, entry || @entry)
     end

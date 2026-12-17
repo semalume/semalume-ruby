@@ -77,6 +77,10 @@ module Semalume
       runtime(name_or_id).tokenize(input, entry: entry)
     end
 
+    def semantic_stream_json(name_or_id, input, entry: nil)
+      runtime(name_or_id).semantic_stream_json(input, entry: entry)
+    end
+
     def theme_path(name_or_path)
       key = name_or_path.to_s
       return key if File.file?(key)
@@ -217,7 +221,12 @@ module Semalume
         next line unless brace && line.start_with?(".")
 
         selectors = line[0...brace].split(",").map do |selector|
-          "#{prefix} #{selector.strip}"
+          item = selector.strip
+          if item.match?(/\A\.[A-Za-z0-9_-]*root\z/)
+            prefix
+          else
+            "#{prefix} #{item}"
+          end
         end.join(", ")
         "#{selectors}#{line[brace..]}"
       end.join
