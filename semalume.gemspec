@@ -13,11 +13,13 @@ Gem::Specification.new do |spec|
   spec.homepage      = "https://github.com/semalume/semalume-ruby"
   spec.license       = "BSD-2-Clause"
 
-  spec.files         = Dir.glob("lib/**/*.rb") + [
+  data_files = File.directory?("data") ? Dir.glob("data/**/*") : []
+  spec.files         = Dir.glob("lib/**/*.rb") + data_files + [
     "exe/semalume", "README.md",
     "ext/semalume_native/Cargo.toml", "ext/semalume_native/Cargo.lock",
     "ext/semalume_native/build.rs", "ext/semalume_native/extconf.rb",
-    "ext/semalume_native/src/lib.rs"
+    "ext/semalume_native/src/lib.rs",
+    "ext/semalume_native/.cargo/config.toml"
   ]
   spec.extensions    = ["ext/semalume_native/extconf.rb"]
   spec.bindir        = "exe"

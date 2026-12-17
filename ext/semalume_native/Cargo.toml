@@ -10,5 +10,5 @@ crate-type = ["cdylib"]
 
 [dependencies]
 magnus = "0.9"
-semalume = { path = "../../../semalume-rs" }
+semalume = { git = "https://github.com/semalume/semalume-rs.git", branch = "main" }
 serde_json = "1"
