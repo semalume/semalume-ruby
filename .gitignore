@@ -2,3 +2,5 @@ ext/semalume_native/target/
 lib/semalume_native.bundle
 *.gem
 .DS_Store
+
+data/

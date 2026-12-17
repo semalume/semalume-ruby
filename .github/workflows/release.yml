@@ -1,0 +1,39 @@
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (patch bump, x.y.Z)
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build compiled data
+        run: |
+          git clone --depth 1 https://github.com/semalume/grammars.git "$RUNNER_TEMP/semalume-src/grammars"
+          git clone --depth 1 https://github.com/semalume/themes.git "$RUNNER_TEMP/semalume-src/themes"
+          gem install parsanol --no-document
+          ruby -Ilib exe/semalume build --roots "$RUNNER_TEMP/semalume-src" --vocabulary "$RUNNER_TEMP/semalume-src/grammars/vocabulary/semalume-vocabulary.json"
+          mkdir -p data
+          cp -R "$RUNNER_TEMP/semalume-src/build/artifacts/." data/
+      - name: Set version and build gem
+        run: |
+          ruby -e 'path = "lib/semalume/version.rb"; File.write(path, File.read(path).sub(/VERSION = "[^"]*"/, "VERSION = \"${{ inputs.version }}\""))'
+          gem build semalume.gemspec
+      - name: Publish gem
+        env:
+          GEM_HOST_API_KEY: ${{ secrets.RUBYGEMS_API_KEY }}
+        run: gem push semalume-${{ inputs.version }}.gem
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ inputs.version }}" "semalume-${{ inputs.version }}.gem" --title "v${{ inputs.version }}" --notes "Patch release ${{ inputs.version }}"
