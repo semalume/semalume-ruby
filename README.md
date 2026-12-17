@@ -32,6 +32,19 @@ runtime.format('{"a":1}', model_json: File.read("build/artifacts/formatting/json
 Classes: `Semalume::Runtime`, `Semalume::Token`, `Semalume::TokenStream`, and
 `SemalumeNative::Runtime` (the stateful native class caching loaded artifacts).
 
+## Highlighting facade
+
+`Semalume::Catalog` resolves languages (id, alias, filename glob, MIME type) and
+themes from a compiled data directory (`build/artifacts` layout), loads embedded
+language closures, caches runtimes, and renders scoped theme CSS:
+
+```ruby
+catalog = Semalume::Catalog.new(data_dir: "build/artifacts")
+catalog.resolve_language("rb")         # => "ruby"
+stream = catalog.tokenize("ruby", "puts 1")
+css = catalog.css(theme: "github", scope: "sourcecode")
+```
+
 ## Model DSL sources
 
 Sources are authored in Semalume DSLs; JSON packages are build outputs:

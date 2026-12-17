@@ -5,6 +5,7 @@ module Semalume
   autoload :CLI, "semalume/cli"
   autoload :Compiler, "semalume/compiler"
   autoload :Builder, "semalume/builder"
+  autoload :Catalog, "semalume/catalog"
   autoload :ModelDSL, "semalume/model_dsl"
   autoload :PargSource, "semalume/parg_source"
   autoload :Diagnostic, "semalume/diagnostic"

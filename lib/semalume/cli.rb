@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "fileutils"
 require "optparse"
 require "json"
 
@@ -246,6 +247,11 @@ module Semalume
           out_dir: File.join(roots, "build", "artifacts"),
           vocabulary_path: vocabulary_path
         )
+      end
+      artifacts = File.join(roots, "build", "artifacts")
+      if File.file?(vocabulary_path)
+        FileUtils.mkdir_p(artifacts)
+        FileUtils.cp(vocabulary_path, File.join(artifacts, "vocabulary.json"))
       end
       @stdout.puts "built #{built.keys.join(", ")}"
       0
