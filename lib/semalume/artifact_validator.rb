@@ -1,0 +1,146 @@
+# frozen_string_literal: true
+
+require "digest"
+require "json"
+
+module Semalume
+  # Validates a compiled .smls.json semantics package against the shared
+  # vocabulary, its paired grammar package, and its declared source hash.
+  class ArtifactValidator
+    Result = Struct.new(:diagnostics, :ok, keyword_init: true) do
+      def errors
+        diagnostics.select(&:error?)
+      end
+
+      def warnings
+        diagnostics.select(&:warning?)
+      end
+    end
+
+    def initialize(artifact_path, vocabulary_path:)
+      @artifact_path = File.expand_path(artifact_path)
+      @vocabulary_path = vocabulary_path
+    end
+
+    def validate
+      diagnostics = []
+      base_dir = File.dirname(@artifact_path)
+      unless File.file?(@artifact_path)
+        return Result.new(diagnostics: [error("missing-artifact", "artifact not found: #{@artifact_path}")], ok: false)
+      end
+
+      begin
+        envelope = JSON.parse(File.read(@artifact_path))
+      rescue JSON::ParserError => e
+        return Result.new(diagnostics: [error("invalid-json", "artifact is not valid JSON: #{e.message}")], ok: false)
+      end
+
+      diagnostics.concat(validate_envelope(envelope, base_dir))
+      Result.new(diagnostics: diagnostics, ok: diagnostics.none?(&:error?))
+    end
+
+    private
+
+    def validate_envelope(envelope, base_dir)
+      diagnostics = []
+      unless envelope["kind"] == "semalume.semantics"
+        diagnostics << error("wrong-kind", %(expected kind "semalume.semantics", got #{envelope["kind"].inspect}))
+      end
+      diagnostics << error("unsupported-schema", "unsupported schema_version #{envelope["schema_version"].inspect}") unless envelope["schema_version"] == "1.0.0"
+
+      recomputed = CanonicalJSON.checksum(envelope)
+      if envelope["checksum"] != recomputed
+        diagnostics << error("checksum-mismatch", "stored checksum #{envelope["checksum"].inspect} does not match computed #{recomputed}")
+      end
+
+      vocabulary = Vocabulary.load(@vocabulary_path)
+      if envelope["vocabulary_version"] != vocabulary.version
+        diagnostics << error("vocabulary-version",
+                             "artifact vocabulary_version #{envelope["vocabulary_version"].inspect} does not match vocabulary #{vocabulary.version}")
+      end
+
+      bindings = envelope["bindings"] || []
+      bindings.each do |binding|
+        unless vocabulary.role?(binding["role"])
+          diagnostics << error("unknown-role", "binding #{binding["selector"].inspect} uses unknown role #{binding["role"].inspect}")
+        end
+        Array(binding["modifiers"]).each do |modifier|
+          unless vocabulary.modifier?(modifier)
+            diagnostics << error("unknown-modifier",
+                                 "binding #{binding["selector"].inspect} uses unknown modifier #{modifier.inspect}")
+          end
+        end
+      end
+
+      grammar_ref = envelope["grammar"] || {}
+      grammar_path = File.expand_path(grammar_ref["file"].to_s, base_dir)
+      begin
+        grammar = if grammar_path.end_with?(".parg")
+                    PargSource.compile(grammar_path)
+                  else
+                    GrammarArtifact.new(grammar_path)
+                  end
+        grammar.verify_source!
+        diagnostics << error("grammar-checksum-mismatch",
+                             "artifact pairs with grammar checksum #{grammar_ref["checksum"].inspect}, actual #{grammar.checksum.inspect}") unless grammar_ref["checksum"] == grammar.checksum
+        diagnostics << error("grammar-source-hash-mismatch",
+                             "artifact pairs with grammar source_hash #{grammar_ref["source_hash"].inspect}, actual #{grammar.source_hash.inspect}") unless grammar_ref["source_hash"] == grammar.source_hash
+        entry = grammar_ref["entry"]
+        unless grammar.entry?(entry)
+          diagnostics << error("unknown-entry", "paired grammar has no entry #{entry.inspect}")
+          return diagnostics
+        end
+        captures = grammar.capture_names(entry)
+        bindings.each do |binding|
+          validate_selector(binding["kind"], binding["selector"], captures, diagnostics)
+        end
+        Array(envelope["embedded"]).each do |embed|
+          kind = embed["selector_kind"] || (embed["selector"].include?(".") ? "path" : "rule")
+          validate_selector(kind, embed["selector"], captures, diagnostics)
+        end
+      rescue GrammarArtifact::Error, PargSource::Error => e
+        diagnostics << error("grammar-artifact", e.message)
+      end
+
+      source_ref = envelope["source"] || {}
+      source_path = File.expand_path(source_ref["file"].to_s, base_dir)
+      if File.file?(source_path)
+        actual = "sha256:#{Digest::SHA256.hexdigest(File.read(source_path))}"
+        if source_ref["hash"] != actual
+          diagnostics << error("source-hash-mismatch", "source hash #{source_ref["hash"].inspect} does not match #{actual}")
+        end
+      else
+        diagnostics << warning("source-missing", "source file #{File.basename(source_path)} is not next to the artifact")
+      end
+
+      diagnostics
+    end
+
+    def validate_selector(kind, selector, captures, diagnostics)
+      if kind == "rule"
+        unless captures.include?(selector)
+          diagnostics << error("unknown-rule", "binding #{selector.inspect} does not name a capture in the paired grammar")
+        end
+      else
+        segments = selector.to_s.split(".")
+        if segments.length < 2
+          diagnostics << error("invalid-path", "path #{selector.inspect} needs at least two segments")
+          return
+        end
+        missing = segments.find { |segment| !captures.include?(segment) }
+        if missing
+          diagnostics << error("unknown-path",
+                               "path #{selector.inspect} cannot resolve: segment #{missing.inspect} is not produced by the paired grammar")
+        end
+      end
+    end
+
+    def error(code, message)
+      Diagnostic.new(severity: :error, code: code, message: message, file: @artifact_path)
+    end
+
+    def warning(code, message)
+      Diagnostic.new(severity: :warning, code: code, message: message, file: @artifact_path)
+    end
+  end
+end

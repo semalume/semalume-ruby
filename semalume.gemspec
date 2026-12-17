@@ -1,0 +1,27 @@
+# frozen_string_literal: true
+
+require_relative "lib/semalume/version"
+
+Gem::Specification.new do |spec|
+  spec.name          = "semalume"
+  spec.version       = Semalume::VERSION
+  spec.authors       = ["Ribose Inc."]
+  spec.email         = ["open.source@ribose.com"]
+
+  spec.summary       = "Semalume classification compiler, linter, and runtime tooling."
+  spec.description   = "Compiles .semalume classification sources into sealed .smlc artifacts and validates artifacts against paired PARG grammars."
+  spec.homepage      = "https://github.com/semalume/semalume-ruby"
+  spec.license       = "BSD-2-Clause"
+
+  spec.files         = Dir.glob("lib/**/*.rb") + [
+    "exe/semalume", "README.md",
+    "ext/semalume_native/Cargo.toml", "ext/semalume_native/Cargo.lock",
+    "ext/semalume_native/build.rs", "ext/semalume_native/extconf.rb",
+    "ext/semalume_native/src/lib.rs"
+  ]
+  spec.extensions    = ["ext/semalume_native/extconf.rb"]
+  spec.bindir        = "exe"
+  spec.executables   = ["semalume"]
+  spec.require_paths = ["lib"]
+  spec.required_ruby_version = Gem::Requirement.new(">= 3.3.0")
+end
