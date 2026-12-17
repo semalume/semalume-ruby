@@ -26,4 +26,9 @@ Gem::Specification.new do |spec|
   spec.executables   = ["semalume"]
   spec.require_paths = ["lib"]
   spec.required_ruby_version = Gem::Requirement.new(">= 3.3.0")
+
+  # The native extension's extconf requires rb_sys/mkmf; the compiler's
+  # PARG sealing path requires parsanol.
+  spec.add_dependency "parsanol", "~> 1.7"
+  spec.add_dependency "rb_sys", "~> 0.9.39"
 end
