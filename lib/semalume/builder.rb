@@ -54,6 +54,7 @@ module Semalume
           "kind" => "semalume.language-package",
           "schema_version" => "1.0.0",
           "id" => id,
+          "version" => manifest["version"] || "1.0.0",
           "title" => manifest["title"],
           "aliases" => manifest["aliases"] || [],
           "filenames" => manifest["filenames"] || [],
@@ -83,6 +84,7 @@ module Semalume
         }
         write_package(File.join(target, "#{id}.package.json"), package)
         results[id] = {
+          "version" => manifest["version"] || "1.0.0",
           "grammar_checksum" => parg_source.checksum,
           "semantics_checksum" => result.artifact["checksum"],
         }
