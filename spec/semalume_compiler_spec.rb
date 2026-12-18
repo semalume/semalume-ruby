@@ -141,6 +141,44 @@ Dir.mktmpdir do |dir|
     recompiled = Semalume::ArtifactValidator.new(output, vocabulary_path: vocabulary_path).validate
     raise "clean artifact rejected: #{recompiled.diagnostics.map(&:to_s)}" unless recompiled.ok
   end
+
+  spec("builder emits language-package version metadata") do
+    languages_dir = File.join(dir, "languages")
+    demo_dir = File.join(languages_dir, "demo")
+    FileUtils.mkdir_p(File.join(demo_dir, "corpus"))
+    File.write(File.join(demo_dir, "demo.parg"), File.read(File.join(dir, "demo.parg")))
+    File.write(File.join(demo_dir, "demo.smls"), valid_source)
+    manifest = {
+      "kind" => "semalume.language",
+      "schema_version" => "1.0.0",
+      "id" => "demo",
+      "title" => "Demo",
+      "version" => "2.3.4",
+      "aliases" => ["demo"],
+      "filenames" => [],
+      "mimetypes" => [],
+      "entries" => [{ "name" => "main", "grammar_entry" => "main" }],
+      "default_entry" => "main",
+      "provenance" => {
+        "upstream" => "test",
+        "upstream_version" => "1.0.0",
+        "upstream_class" => "Demo",
+        "license" => "BSD-2-Clause",
+      },
+      "license" => "BSD-2-Clause",
+      "corpus" => "corpus/corpus.json",
+    }
+    File.write(File.join(demo_dir, "manifest.json"), JSON.pretty_generate(manifest))
+    out_dir = File.join(dir, "built")
+    results = Semalume::Builder.build_languages(
+      languages_dir: languages_dir, out_dir: out_dir, vocabulary_path: vocabulary_path
+    )
+    package = JSON.parse(File.read(File.join(out_dir, "demo", "demo.package.json")))
+    raise "package version missing: #{package.inspect}" unless package["version"] == "2.3.4"
+    index = JSON.parse(File.read(File.join(out_dir, "index.json")))
+    raise "index version missing" unless index.dig("languages", "demo", "version") == "2.3.4"
+    raise "builder result version missing" unless results.dig("demo", "version") == "2.3.4"
+  end
 end
 
 puts "specs: #{failures.zero? ? 'all passed' : "#{failures} failed"}"
