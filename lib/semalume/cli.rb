@@ -16,9 +16,20 @@ module Semalume
         validate <package.json> [--vocabulary PATH]       validate a compiled package
         build [--vocabulary PATH] [--roots DIR]           compile all DSL sources to build outputs
         version                                           print compiler version
+        data <command> [options]                          manage the shared Semalume data cache
+          install <id> [--registry URL] [--version V] [--bundle PATH] [--offline]
+          fetch --collection FILE [--lockfile FILE] [--registry URL] [--offline]
+          lock --collection FILE [--registry URL] [--bundle PATH] [--offline] [--out FILE]
+          list | verify | update | remove <id> | gc
 
       Compiled JSON packages (.smls.json .smlt.json .smlf.json) are
       build outputs, not sources. Grammar sources (.parg) are compiled by PARG.
+
+      The shared cache defaults to $SEMALUME_CACHE, then $XDG_CACHE_HOME/semalume,
+      then ~/.cache/semalume. The data registry defaults to
+      https://www.semalume.org/data/index.json (override SEMALUME_REGISTRY or
+      --registry). Use `semalume data install theme:<id>` or
+      `semalume data install formatting:<id>` for non-language artifacts.
     TEXT
 
     def self.run(argv, stdout: $stdout, stderr: $stderr)
@@ -37,6 +48,7 @@ module Semalume
       when "lint" then lint(argv)
       when "validate" then validate(argv)
       when "build" then build(argv)
+      when "data" then data(argv)
       when "version", "--version"
         @stdout.puts Semalume::VERSION
         0
@@ -254,6 +266,185 @@ module Semalume
         FileUtils.cp(vocabulary_path, File.join(artifacts, "vocabulary.json"))
       end
       @stdout.puts "built #{built.keys.join(", ")}"
+      0
+    end
+
+    # --- `semalume data` ----------------------------------------------------
+
+    DATA_USAGE = <<~TEXT
+      usage: semalume data <command> [options]
+
+      commands:
+        install <id> [--registry URL] [--version V] [--bundle PATH] [--offline] [--cache DIR]
+        fetch --collection FILE [--lockfile FILE] [--registry URL] [--offline] [--cache DIR]
+        lock --collection FILE [--bundle PATH] [--registry URL] [--offline] [--out FILE]
+        list [--cache DIR]
+        verify [--cache DIR]
+        update [--registry URL] [--offline] [--cache DIR]
+        remove <id> [--cache DIR]
+        gc [--cache DIR]
+    TEXT
+
+    def data(argv)
+      subcommand = argv.shift
+      case subcommand
+      when "install" then data_install(argv)
+      when "fetch" then data_fetch(argv)
+      when "lock" then data_lock(argv)
+      when "list" then data_list(argv)
+      when "verify" then data_verify(argv)
+      when "update" then data_update(argv)
+      when "remove" then data_remove(argv)
+      when "gc" then data_gc(argv)
+      when nil, "-h", "--help"
+        @stdout.write(DATA_USAGE)
+        subcommand.nil? ? 64 : 0
+      else
+        @stderr.puts "unknown data command: #{subcommand}"
+        @stderr.write(DATA_USAGE)
+        64
+      end
+    rescue Semalume::DataError => e
+      @stderr.puts "error: #{e.message}"
+      1
+    rescue OptionParser::ParseError => e
+      @stderr.puts "error: #{e.message}"
+      64
+    end
+
+    def data_options(argv, allow: [])
+      opts = { registry: nil, version: nil, bundle: nil, offline: false,
+               cache: nil, collection: nil, lockfile: nil, out: nil }
+      parser = OptionParser.new do |o|
+        o.on("--registry URL") { |value| opts[:registry] = value } if allow.include?(:registry)
+        o.on("--version V") { |value| opts[:version] = value } if allow.include?(:version)
+        o.on("--bundle PATH") { |value| opts[:bundle] = value } if allow.include?(:bundle)
+        o.on("--offline") { opts[:offline] = true } if allow.include?(:offline)
+        o.on("--cache DIR") { |value| opts[:cache] = value } if allow.include?(:cache)
+        o.on("--collection FILE") { |value| opts[:collection] = value } if allow.include?(:collection)
+        o.on("--lockfile FILE") { |value| opts[:lockfile] = value } if allow.include?(:lockfile)
+        o.on("--out FILE") { |value| opts[:out] = value } if allow.include?(:out)
+      end
+      parser.parse!(argv)
+      [opts, argv]
+    end
+
+    def data_manager(opts, offline: opts[:offline])
+      Semalume::DataManager.new(cache_root: opts[:cache], registry_url: opts[:registry],
+                                offline: offline)
+    end
+
+    def data_install(argv)
+      opts, rest = data_options(argv, allow: %i[registry version bundle offline cache])
+      spec = rest.shift
+      if spec.nil? || spec.strip.empty?
+        @stderr.puts "error: semalume data install <id> [--registry URL] [--version V] [--bundle PATH] [--offline]"
+        return 64
+      end
+
+      manager = data_manager(opts)
+      reports = manager.install(spec, version: opts[:version], bundle: opts[:bundle],
+                                registry_url: opts[:registry], offline: opts[:offline])
+      reports.each { |report| @stdout.puts report.to_s }
+      0
+    end
+
+    def data_fetch(argv)
+      opts, rest = data_options(argv, allow: %i[collection lockfile registry offline cache])
+      if opts[:collection].nil? || opts[:collection].strip.empty?
+        @stderr.puts "error: semalume data fetch --collection FILE [--lockfile FILE] [--registry URL] [--offline]"
+        return 64
+      end
+
+      manager = data_manager(opts)
+      reports = manager.fetch_collection(collection: opts[:collection], lockfile: opts[:lockfile],
+                                         registry_url: opts[:registry], offline: opts[:offline])
+      reports.each { |report| @stdout.puts report.to_s }
+      0
+    end
+
+    def data_lock(argv)
+      opts, = data_options(argv, allow: %i[collection bundle registry offline cache out])
+      if opts[:collection].nil? || opts[:collection].strip.empty?
+        @stderr.puts "error: semalume data lock --collection FILE [--registry URL] [--bundle PATH] [--offline] [--out FILE]"
+        return 64
+      end
+
+      manager = data_manager(opts)
+      lock = manager.lock_collection(collection: opts[:collection], bundle: opts[:bundle],
+                                     registry_url: opts[:registry], offline: opts[:offline])
+      if opts[:out]
+        lock.write(opts[:out])
+        @stdout.puts "wrote #{opts[:out]}"
+      else
+        @stdout.write(lock.to_json)
+      end
+      0
+    end
+
+    def data_list(argv)
+      opts, = data_options(argv, allow: %i[cache])
+      cache = Semalume::Cache.new(opts[:cache])
+      entries = cache.entries.sort_by(&:sort_key)
+      if entries.empty?
+        @stdout.puts "no artifacts installed"
+        return 0
+      end
+      entries.each do |entry|
+        @stdout.puts "#{entry.kind} #{entry.id} #{entry.version} #{entry.checksum} #{entry.origin}"
+      end
+      0
+    end
+
+    def data_verify(argv)
+      opts, = data_options(argv, allow: %i[cache])
+      cache = Semalume::Cache.new(opts[:cache])
+      result = cache.verify
+      if result.ok?
+        @stdout.puts "cache valid (#{result.artifact_count} artifacts)"
+        0
+      else
+        result.errors.each { |message| @stderr.puts "error: #{message}" }
+        @stdout.puts "cache invalid"
+        1
+      end
+    end
+
+    def data_update(argv)
+      opts, = data_options(argv, allow: %i[registry offline cache])
+      manager = data_manager(opts)
+      reports = manager.update(registry_url: opts[:registry], offline: opts[:offline])
+      reports.each { |report| @stdout.puts report.to_s }
+      0
+    end
+
+    def data_remove(argv)
+      opts, rest = data_options(argv, allow: %i[cache])
+      spec = rest.shift
+      if spec.nil? || spec.strip.empty?
+        @stderr.puts "error: semalume data remove <id>"
+        return 64
+      end
+
+      kind = nil
+      id = spec
+      if (match = spec.match(/\A(language|theme|formatting):(.+)\z/))
+        kind = match[1]
+        id = match[2]
+      end
+      cache = Semalume::Cache.new(opts[:cache])
+      removed = cache.remove(id, kind: kind)
+      removed.each do |entry|
+        @stdout.puts "removed #{entry.kind} #{entry.id} #{entry.version}"
+      end
+      0
+    end
+
+    def data_gc(argv)
+      opts, = data_options(argv, allow: %i[cache])
+      cache = Semalume::Cache.new(opts[:cache])
+      removed = cache.gc
+      @stdout.puts "removed #{removed.length} unreferenced object#{removed.length == 1 ? "" : "s"}"
       0
     end
   end

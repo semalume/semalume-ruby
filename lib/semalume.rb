@@ -17,4 +17,23 @@ module Semalume
   autoload :Runtime, "semalume/runtime"
   autoload :TokenStream, "semalume/runtime"
   autoload :Token, "semalume/runtime"
+
+  # Shared data distribution / resolver support.
+  autoload :DataError, "semalume/data_error"
+  autoload :DataMissingError, "semalume/data_error"
+  autoload :DataChecksumError, "semalume/data_error"
+  autoload :DataCompatibilityError, "semalume/data_error"
+  autoload :DataOfflineError, "semalume/data_error"
+  autoload :DataLockError, "semalume/data_error"
+  autoload :Semver, "semalume/semver"
+  autoload :DataSupport, "semalume/data_support"
+  autoload :ArtifactVerify, "semalume/artifact_verify"
+  autoload :DataRef, "semalume/collection"
+  autoload :CollectionResolution, "semalume/collection"
+  autoload :Collection, "semalume/collection"
+  autoload :Lockfile, "semalume/collection"
+  autoload :Bundle, "semalume/bundle"
+  autoload :Registry, "semalume/registry"
+  autoload :Cache, "semalume/cache"
+  autoload :DataManager, "semalume/data_manager"
 end
