@@ -36,8 +36,9 @@ module Semalume
         document = Parsanol::PARG::Parser.new(source).parse
         Parsanol::PARG::Imports.merge!(document, [File.dirname(path)])
         tables_dir = default_tables_dir(path)
-        result = Parsanol::PARG::Compiler.compile(document, tables_dir: tables_dir)
+        result = Parsanol::PARG::Compiler.compile(document, tables_dir: tables_dir, lint: :omit)
         @envelope = result.envelope
+        @lint_meta = result.lint_meta
       rescue StandardError => e
         raise Error, "cannot compile grammar source #{File.basename(path)}: #{e.message}"
       end
@@ -45,6 +46,17 @@ module Semalume
 
     def checksum
       envelope["checksum"]
+    end
+
+    # Compile-time lint metadata kept out of the runtime envelope
+    # (semalume/grammars#35); sealed into <id>.parg.meta.json.
+    def lint_meta
+      @lint_meta
+    end
+
+    def lint_meta_json
+      require "parsanol"
+      Parsanol::PARG::Compiler.lint_meta_json(envelope, @lint_meta)
     end
 
     def source_hash

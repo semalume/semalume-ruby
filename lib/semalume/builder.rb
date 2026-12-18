@@ -40,6 +40,9 @@ module Semalume
 
         parg_path_out = File.join(target, "#{id}.parg.json")
         File.write(parg_path_out, sealed_parg_json(parg_source.envelope))
+        if parg_source.lint_meta
+          File.write(File.join(target, "#{id}.parg.meta.json"), parg_source.lint_meta_json)
+        end
 
         compiler = Compiler.new(smls_path, vocabulary_path: vocabulary_path)
         result = compiler.compile
