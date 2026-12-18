@@ -4,24 +4,177 @@ require "json"
 
 module Semalume
   # Resolves languages and themes from a compiled Semalume data directory
-  # (`build/artifacts` layout) and caches runtimes for document renderers.
+  # (`build/artifacts` layout), a collection resolved against the shared data
+  # cache, or the bundled gem data, and caches runtimes for document renderers.
+  #
+  # Lookup order when a collection is given:
+  #   explicit data_dir/path > collection + lockfile (shared cache) > bundled gem data
   # Compiled packages are build outputs; sources are the model DSLs.
   class Catalog
     Language = Struct.new(:id, :title, :aliases, :filenames, :mimetypes, :entries,
                           :default_entry, :directory, keyword_init: true)
 
+    # A data-directory view of the compiled artifact layout.
+    class DataDirLayer
+      attr_reader :root
+
+      def initialize(root)
+        @root = File.expand_path(root)
+        @languages = nil
+      end
+
+      def languages
+        @languages ||= Catalog.scan_data_dir(@root)
+      end
+
+      def theme_path(key)
+        candidate = File.join(@root, "themes", "#{key}.smlt.json")
+        return candidate if File.file?(candidate)
+
+        alternate = File.join(@root, "themes", key)
+        File.file?(alternate) ? alternate : nil
+      end
+
+      def formatting_path(key)
+        candidate = File.join(@root, "formatting", "#{key}.smlf.json")
+        return candidate if File.file?(candidate)
+
+        alternate = File.join(@root, "formatting", key)
+        File.file?(alternate) ? alternate : nil
+      end
+
+      def vocabulary_path
+        path = File.join(@root, "vocabulary.json")
+        File.file?(path) ? path : nil
+      end
+    end
+
+    # A collection + lockfile resolved against the shared cache (verified
+    # before the layer is constructed).
+    class CollectionLayer
+      attr_reader :languages, :root
+
+      def initialize(resolved, cache)
+        @cache = cache
+        @root = cache.root
+        @languages = {}
+        @themes = {}
+        @formatting = {}
+        resolved.artifacts.each do |(kind, id), artifact|
+          case kind
+          when "language"
+            entry = Catalog.language_entry_from_directory(artifact.path, id)
+            @languages[entry.id] = entry
+          when "theme"
+            @themes[id] = artifact.theme_path
+          when "formatting"
+            @formatting[id] = artifact.formatting_path
+          end
+        end
+      end
+
+      def theme_path(key)
+        return @themes[key] if @themes.key?(key)
+        if key.end_with?(".smlt.json")
+          return @themes[key.delete_suffix(".smlt.json")]
+        end
+
+        nil
+      end
+
+      def formatting_path(key)
+        return @formatting[key] if @formatting.key?(key)
+        if key.end_with?(".smlf.json")
+          return @formatting[key.delete_suffix(".smlf.json")]
+        end
+
+        nil
+      end
+
+      def vocabulary_path
+        vocab_file = File.join(@root, "vocabulary.json")
+        return nil unless File.file?(vocab_file)
+
+        @cache.vocabulary_path(verify: true)
+      end
+    end
+
     attr_reader :data_dir, :vocabulary_path
 
-    def initialize(data_dir: nil, vocabulary_path: nil)
-      @data_dir = File.expand_path(data_dir || default_data_dir)
-      @vocabulary_path = vocabulary_path || default_vocabulary_path
+    def self.from_collection(path = nil, collection: nil, lockfile: nil, cache: nil,
+                             cache_root: nil, data_dir: nil, vocabulary_path: nil)
+      selected = collection || path
+      raise ArgumentError, "collection is required" if selected.nil?
+
+      new(collection: selected, lockfile: lockfile, cache: cache, cache_root: cache_root,
+          data_dir: data_dir, vocabulary_path: vocabulary_path)
+    end
+
+    def self.scan_data_dir(root)
+      result = {}
+      Dir.glob(File.join(root, "languages", "*")).sort.each do |directory|
+        next unless File.directory?(directory)
+
+        id = File.basename(directory)
+        entry = language_entry_from_directory(directory, id)
+        result[entry.id] = entry
+      end
+      result
+    end
+
+    def self.language_entry_from_directory(directory, id = File.basename(directory))
+      package_path = File.join(directory, "#{id}.package.json")
+      package = File.file?(package_path) ? JSON.parse(File.read(package_path)) : {}
+      language_id = package["id"] || id
+      Language.new(
+        id: language_id,
+        title: package["title"] || language_id,
+        aliases: Array(package["aliases"]),
+        filenames: Array(package["filenames"]),
+        mimetypes: Array(package["mimetypes"]),
+        entries: Array(package["entries"]),
+        default_entry: package["default_entry"],
+        directory: directory
+      )
+    end
+
+    def initialize(data_dir: nil, vocabulary_path: nil, collection: nil, lockfile: nil,
+                   cache: nil, cache_root: nil)
+      @layers = []
+      if collection
+        explicit_root = explicit_data_dir(data_dir)
+        @layers << DataDirLayer.new(explicit_root) if explicit_root
+        cache_object = resolve_cache(cache, cache_root)
+        collection_object = collection.is_a?(Collection) ? collection : Collection.load(collection)
+        lock_object = resolve_lockfile(lockfile)
+        resolved = cache_object.resolve_collection(
+          collection_object, lockfile: lock_object, context: collection_object.path
+        )
+        @layers << CollectionLayer.new(resolved, cache_object)
+        bundled = bundled_data_dir
+        @layers << DataDirLayer.new(bundled) if bundled
+        @data_dir = File.expand_path(explicit_root || cache_object.root)
+        @vocabulary_path = vocabulary_path || env_vocabulary_path
+      else
+        @data_dir = File.expand_path(data_dir || default_data_dir)
+        @layers << DataDirLayer.new(@data_dir)
+        @vocabulary_path = vocabulary_path || default_vocabulary_path
+      end
       @languages = nil
       @runtimes = {}
       @vocabulary_json = nil
     end
 
     def languages
-      @languages ||= load_languages
+      @languages ||= begin
+        result = {}
+        @layers.each do |layer|
+          layer.languages.each do |id, entry|
+            result[id] ||= entry
+          end
+        end
+        result
+      end
     end
 
     def language_ids
@@ -85,11 +238,11 @@ module Semalume
       key = name_or_path.to_s
       return key if File.file?(key)
 
-      candidate = File.join(@data_dir, "themes", "#{key}.smlt.json")
-      return candidate if File.file?(candidate)
-
-      alternate = File.join(@data_dir, "themes", key)
-      File.file?(alternate) ? alternate : nil
+      @layers.each do |layer|
+        found = layer.theme_path(key)
+        return found if found
+      end
+      nil
     end
 
     def theme_json(name_or_path)
@@ -99,10 +252,28 @@ module Semalume
       File.read(path)
     end
 
+    def formatting_path(name_or_path)
+      key = name_or_path.to_s
+      return key if File.file?(key)
+
+      @layers.each do |layer|
+        found = layer.formatting_path(key)
+        return found if found
+      end
+      nil
+    end
+
+    def formatting_json(name_or_path)
+      path = formatting_path(name_or_path)
+      raise ArgumentError, "unknown Semalume formatting package: #{name_or_path.inspect}" unless path
+
+      File.read(path)
+    end
+
     def vocabulary_json
       @vocabulary_json ||= begin
-        path = @vocabulary_path || File.join(@data_dir, "vocabulary.json")
-        raise ArgumentError, "Semalume vocabulary not found: #{path}" unless File.file?(path)
+        path = resolved_vocabulary_path
+        raise ArgumentError, "Semalume vocabulary not found: #{@data_dir}/vocabulary.json" unless path && File.file?(path)
 
         File.read(path)
       end
@@ -117,6 +288,51 @@ module Semalume
     end
 
     private
+
+    def explicit_data_dir(data_dir)
+      return File.expand_path(data_dir) unless data_dir.nil? || data_dir.to_s.empty?
+
+      env = ENV["SEMALUME_DATA"]
+      return File.expand_path(env) if env && !env.empty?
+
+      nil
+    end
+
+    def env_vocabulary_path
+      env = ENV["SEMALUME_VOCABULARY"]
+      env && !env.empty? ? env : nil
+    end
+
+    def resolve_cache(cache, cache_root)
+      return cache if cache.is_a?(Cache)
+      if cache.is_a?(String) && !cache.empty?
+        return Cache.new(cache)
+      end
+
+      Cache.new(cache_root || cache || nil)
+    end
+
+    def resolve_lockfile(lockfile)
+      return nil if lockfile.nil? || (lockfile.is_a?(String) && lockfile.strip.empty?)
+      return lockfile if lockfile.is_a?(Lockfile)
+
+      Lockfile.load(lockfile)
+    end
+
+    def bundled_data_dir
+      bundled = File.expand_path("../../data", __dir__)
+      File.directory?(bundled) ? bundled : nil
+    end
+
+    def resolved_vocabulary_path
+      return @vocabulary_path if @vocabulary_path && !@vocabulary_path.empty?
+
+      @layers.each do |layer|
+        path = layer.vocabulary_path
+        return path if path
+      end
+      nil
+    end
 
     def default_data_dir
       env = ENV["SEMALUME_DATA"]
@@ -144,29 +360,6 @@ module Semalume
       return lower if lower.start_with?("*.", ".") || lower.include?("*")
 
       "*.#{lower}"
-    end
-
-    def load_languages
-      result = {}
-      Dir.glob(File.join(@data_dir, "languages", "*")).sort.each do |directory|
-        next unless File.directory?(directory)
-
-        id = File.basename(directory)
-        package_path = File.join(directory, "#{id}.package.json")
-        package = File.file?(package_path) ? JSON.parse(File.read(package_path)) : {}
-        language_id = package["id"] || id
-        result[language_id] = Language.new(
-          id: language_id,
-          title: package["title"] || language_id,
-          aliases: Array(package["aliases"]),
-          filenames: Array(package["filenames"]),
-          mimetypes: Array(package["mimetypes"]),
-          entries: Array(package["entries"]),
-          default_entry: package["default_entry"],
-          directory: directory
-        )
-      end
-      result
     end
 
     def build_runtime(id)

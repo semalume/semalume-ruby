@@ -45,6 +45,114 @@ stream = catalog.tokenize("ruby", "puts 1")
 css = catalog.css(theme: "github", scope: "sourcecode")
 ```
 
+## Data cache, collections, and lockfiles
+
+Compiled data (languages, themes, formatting packages, and the shared vocabulary) is
+distributed through a content-addressed cache shared by all Semalume runtimes.
+
+Cache root resolution order: `$SEMALUME_CACHE` → `$XDG_CACHE_HOME/semalume` →
+`~/.cache/semalume`. Layout:
+
+```
+<cache>/
+  index.json                        # kind: semalume.cache-index, schema_version 1.0.0
+  objects/sha256/<hex>/<name>       # immutable blobs; <hex> = sha256 of exact file bytes
+  languages/<id>/<id>.package.json
+  languages/<id>/<id>.parg.json
+  languages/<id>/<id>.smls.json
+  themes/<id>.smlt.json
+  formatting/<id>.smlf.json
+  vocabulary.json
+```
+
+Writes are atomic (temp file + rename) and guarded by a `<cache>/.lock` flock. `verify`
+recomputes every blob's byte sha256 and every artifact's canonical checksum; stale or
+tampered artifacts are rejected and never used.
+
+### `semalume data` CLI
+
+```sh
+semalume data install json --bundle path/to/bundle          # offline-capable local bundle
+semalume data install theme:github --registry https://www.semalume.org/data/index.json
+semalume data install json --registry URL --version 1.0.0
+semalume data lock --collection semalume.collection.json --bundle path/to/bundle --out semalume.lock.json
+semalume data fetch --collection semalume.collection.json --lockfile semalume.lock.json --registry URL
+semalume data fetch --collection semalume.collection.json --lockfile semalume.lock.json --offline
+semalume data list
+semalume data verify
+semalume data update --registry URL
+semalume data remove theme:github
+semalume data gc
+```
+
+The default registry is `https://www.semalume.org/data/index.json` (override with
+`SEMALUME_REGISTRY` or `--registry`; `file://` URLs and local paths are accepted). Offline
+mode performs no network access and reports missing artifacts with their id/version and the
+suggested command (e.g. `run semalume data install express`). Only `Semalume::DataManager`
+(the `semalume data` CLI) downloads; the core runtime and `Catalog` never touch the network.
+
+### Collections and lockfiles
+
+A `semalume.collection` names languages, themes, and formatting packages with semver
+constraints (`*`, exact, `>= <= > < = !=`, comma conjunction, `^`, `~`), optional `aliases`,
+and `include_embedded` (default `true`, pulling in the transitive embedded-language closure).
+Resolving against a bundle, registry, or cache index picks the highest satisfying version and
+pins exact versions + checksums in `semalume.lock` (entries sorted by `(kind, id)`):
+
+```ruby
+collection = Semalume::Collection.load("semalume.collection.json")
+bundle = Semalume::Bundle.load("path/to/bundle")        # or: Semalume::Bundle.load(bundle_dir)
+resolution = collection.resolve(bundle.candidates)
+lock = collection.to_lock(resolution,
+                          bundle_version: bundle.bundle_version,
+                          vocabulary_version: bundle.vocabulary_version)
+lock.write("semalume.lock.json")
+
+# Verification reports deterministic mismatch ordering.
+lock = Semalume::Lockfile.load("semalume.lock.json")
+collection.verify_lock(lock, resolution)
+
+# Resolve and verify against the shared cache (no network).
+cache = Semalume::Cache.new                     # or Semalume::Cache.new(cache_root)
+resolved = cache.resolve_collection(collection, lockfile: lock)
+resolved.artifact("language", "json").grammar_path
+```
+
+`Semalume::Registry.from_json(text, base_url: registry_base)` parses a `semalume.registry`
+index; `registry.candidates` feeds the same `collection.resolve` call. Manifests reject
+`runtime_compat`, vocabulary, and schema-major mismatches with diagnostics naming both
+versions.
+
+### Metanorma flavor integration
+
+Flavors preload their collection into the shared cache (for example in a build step):
+
+```sh
+semalume data fetch --collection metanorma-default.collection.json --lockfile semalume.lock.json
+```
+
+then load a catalog offline in the document renderer — no Metanorma gem dependency is
+required:
+
+```ruby
+catalog = Semalume::Catalog.from_collection(
+  "metanorma-default.collection.json",
+  lockfile: "semalume.lock.json"                 # cache_root/cache optional
+)
+# Equivalent: Semalume::Catalog.new(collection:, lockfile:, cache_root: ...)
+
+catalog.resolve_language("rb")                   # => "ruby"
+catalog.tokenize("json", '{"a": 1}')             # resolves and caches the runtime
+catalog.theme_json("github")                     # verified theme from the cache
+catalog.css(theme: "github", scope: "sourcecode")
+catalog.formatting_json("json")
+```
+
+Catalog lookup order is: explicit `data_dir`/path (the `data_dir:` keyword or
+`SEMALUME_DATA`) → collection + lockfile resolved against the shared cache → bundled gem
+data. Missing artifacts raise `Semalume::DataMissingError` naming the id/version and the
+suggested command (`semalume data install <id>` / `semalume data fetch --collection ...`).
+
 ## Model DSL sources
 
 Sources are authored in Semalume DSLs; JSON packages are build outputs:
@@ -93,3 +201,7 @@ cp target/debug/libsemalume_native.dylib ../../lib/semalume_native.bundle
 The compiler side exposes `Semalume::Parser`, `Semalume::Compiler`, `Semalume::PargSource`,
 `Semalume::ModelDSL`, `Semalume::Builder`, `Semalume::ArtifactValidator`, `Semalume::Vocabulary`,
 `Semalume::CanonicalJSON`, and `Semalume::Diagnostic` (all autoloaded from `lib/semalume.rb`).
+
+The data distribution layer adds `Semalume::Cache`, `Semalume::DataManager`,
+`Semalume::Collection`, `Semalume::Lockfile`, `Semalume::Bundle`, `Semalume::Registry`,
+`Semalume::Semver`, and `Semalume::ArtifactVerify` (also autoloaded).
