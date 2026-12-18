@@ -46,6 +46,9 @@ module Semalume
       pairs separators space_after no_space_before no_space_after on_type_triggers
     ].freeze
 
+    FORMATTING_BLOCK_KINDS = %w[heading fence list table callout].freeze
+    FORMATTING_BLOCK_LIST_FIELDS = %w[bullets ordered].freeze
+
     module_function
 
     # ------------------------------------------------------------------
@@ -671,6 +674,7 @@ module Semalume
         "no_space_after" => [],
         "on_type_triggers" => [],
       }
+      blocks = { "headings" => [], "fences" => [], "lists" => [], "tables" => [], "callouts" => [] }
 
       root.children.each do |node|
         case node.key
@@ -706,10 +710,16 @@ module Semalume
         when "on_type_trigger"
           expect_strings(node)
           constructs["on_type_triggers"].concat(node.args)
+        when "block"
+          expect_args(node, 1, 1)
+          expect_strings(node)
+          compile_formatting_block(node, blocks)
         else
           raise Error.new("unknown formatting statement #{node.key.inspect}", line: node.line)
         end
       end
+
+      constructs["blocks"] = blocks unless blocks.values.all?(&:empty?)
 
       envelope = {
         "kind" => "semalume.formatting",
@@ -719,6 +729,80 @@ module Semalume
         "constructs" => constructs,
       }
       CanonicalJSON.canonicalize(envelope)
+    end
+
+    def compile_formatting_block(node, blocks)
+      kind = node.args[0]
+      unless FORMATTING_BLOCK_KINDS.include?(kind)
+        raise Error.new("unknown formatting block #{kind.inspect}", line: node.line)
+      end
+      fields = {}
+      node.children.each do |child|
+        if FORMATTING_BLOCK_LIST_FIELDS.include?(child.key)
+          expect_strings(child)
+          fields[child.key] = child.args.dup
+        else
+          raise Error.new("block #{kind}.#{child.key}: expected one value", line: child.line) unless child.args.length == 1
+
+          fields[child.key] = child.args[0]
+        end
+      end
+      case kind
+      when "heading"
+        require_block_fields(kind, fields, %w[marker max_level space_after trim_indent])
+        require_block_marker(kind, fields, "marker", node)
+        blocks["headings"] << {
+          "marker" => fields["marker"],
+          "max_level" => fields.fetch("max_level", 6),
+          "space_after" => fields.fetch("space_after", true),
+          "trim_indent" => fields.fetch("trim_indent", true),
+        }
+      when "fence"
+        require_block_fields(kind, fields, %w[marker min_length allow_info])
+        require_block_marker(kind, fields, "marker", node)
+        blocks["fences"] << {
+          "marker" => fields["marker"],
+          "min_length" => fields.fetch("min_length", 3),
+          "allow_info" => fields.fetch("allow_info", false),
+        }
+      when "list"
+        require_block_fields(kind, fields, %w[bullets ordered repeat indent])
+        blocks["lists"] << {
+          "bullets" => Array(fields["bullets"]),
+          "ordered" => Array(fields["ordered"]),
+          "repeat" => fields.fetch("repeat", false),
+          "indent" => fields.fetch("indent", "content"),
+        }
+      when "table"
+        require_block_fields(kind, fields, %w[delimiter align_columns])
+        require_block_marker(kind, fields, "delimiter", node)
+        blocks["tables"] << {
+          "delimiter" => fields["delimiter"],
+          "align_columns" => fields.fetch("align_columns", true),
+        }
+      when "callout"
+        require_block_fields(kind, fields, %w[open close align_columns])
+        require_block_marker(kind, fields, "open", node)
+        require_block_marker(kind, fields, "close", node)
+        blocks["callouts"] << {
+          "open" => fields["open"],
+          "close" => fields["close"],
+          "align_columns" => fields.fetch("align_columns", true),
+        }
+      end
+    end
+
+    def require_block_fields(kind, fields, allowed)
+      unknown = fields.keys - allowed
+      return if unknown.empty?
+
+      raise Error.new("block #{kind}: unknown field #{unknown.first.inspect}")
+    end
+
+    def require_block_marker(kind, fields, name, _node)
+      return if fields[name].is_a?(String) && !fields[name].empty?
+
+      raise Error.new("block #{kind}: #{name} must be a non-empty string")
     end
 
     # ------------------------------------------------------------------
@@ -863,6 +947,10 @@ module Semalume
       lines.join("\n") + "\n"
     end
 
+    def bool_literal(value)
+      value ? "true" : "false"
+    end
+
     def formatting_to_dsl(model)
       lines = []
       lines << "semalume_formatting #{quote(model["language"])} {"
@@ -901,6 +989,50 @@ module Semalume
       triggers = Array(constructs["on_type_triggers"])
       unless triggers.empty?
         lines << "  on_type_trigger #{triggers.map { |v| quote(v) }.join(" ")}"
+      end
+      blocks = constructs["blocks"] || {}
+      Array(blocks["headings"]).each do |heading|
+        lines << ""
+        lines << "  block heading {"
+        lines << "    marker #{quote(heading["marker"])}"
+        lines << "    max_level #{heading["max_level"]}" if heading.key?("max_level")
+        lines << "    space_after #{bool_literal(heading["space_after"])}" if heading.key?("space_after")
+        lines << "    trim_indent #{bool_literal(heading["trim_indent"])}" if heading.key?("trim_indent")
+        lines << "  }"
+      end
+      Array(blocks["fences"]).each do |fence|
+        lines << ""
+        lines << "  block fence {"
+        lines << "    marker #{quote(fence["marker"])}"
+        lines << "    min_length #{fence["min_length"]}" if fence.key?("min_length")
+        lines << "    allow_info #{bool_literal(fence["allow_info"])}" if fence.key?("allow_info")
+        lines << "  }"
+      end
+      Array(blocks["lists"]).each do |list|
+        lines << ""
+        lines << "  block list {"
+        bullets = Array(list["bullets"])
+        lines << "    bullets #{bullets.map { |v| quote(v) }.join(" ")}" unless bullets.empty?
+        ordered = Array(list["ordered"])
+        lines << "    ordered #{ordered.map { |v| quote(v) }.join(" ")}" unless ordered.empty?
+        lines << "    repeat #{bool_literal(list["repeat"])}" if list.key?("repeat")
+        lines << "    indent #{quote(list["indent"])}" if list.key?("indent")
+        lines << "  }"
+      end
+      Array(blocks["tables"]).each do |table|
+        lines << ""
+        lines << "  block table {"
+        lines << "    delimiter #{quote(table["delimiter"])}"
+        lines << "    align_columns #{bool_literal(table["align_columns"])}" if table.key?("align_columns")
+        lines << "  }"
+      end
+      Array(blocks["callouts"]).each do |callout|
+        lines << ""
+        lines << "  block callout {"
+        lines << "    open #{quote(callout["open"])}"
+        lines << "    close #{quote(callout["close"])}"
+        lines << "    align_columns #{bool_literal(callout["align_columns"])}" if callout.key?("align_columns")
+        lines << "  }"
       end
       lines << "}"
       lines.join("\n") + "\n"
