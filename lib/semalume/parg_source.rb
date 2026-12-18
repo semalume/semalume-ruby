@@ -39,6 +39,12 @@ module Semalume
         result = Parsanol::PARG::Compiler.compile(document, tables_dir: tables_dir, lint: :omit)
         @envelope = result.envelope
         @lint_meta = result.lint_meta
+        # Environment-dependent producer metadata ("onigmo (Ruby x.y.z)",
+        # compiler version) must not affect the sealed checksum: drop it
+        # before the checksum is recomputed so artifacts are reproducible
+        # across Ruby patch versions.
+        %w[unicode_tables compiler_version].each { |key| @envelope.delete(key) }
+        @envelope["checksum"] = Parsanol::PARG::Compiler.checksum(@envelope)
       rescue StandardError => e
         raise Error, "cannot compile grammar source #{File.basename(path)}: #{e.message}"
       end

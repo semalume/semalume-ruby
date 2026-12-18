@@ -43,6 +43,15 @@ Dir.mktmpdir do |dir|
     raise "missing lint_meta" unless source.lint_meta.is_a?(Hash) && source.lint_meta.key?("order_warnings")
   end
 
+  spec.call("drops environment-dependent producer metadata from the envelope") do
+    source = Semalume::PargSource.compile(path)
+    envelope = source.envelope
+    raise "unicode_tables leaked into envelope" if envelope.key?("unicode_tables")
+    raise "compiler_version leaked into envelope" if envelope.key?("compiler_version")
+    expected = Parsanol::PARG::Compiler.checksum(envelope)
+    raise "checksum not recomputed" unless envelope["checksum"] == expected
+  end
+
   spec.call("seals the lint sidecar bound to the envelope checksum") do
     source = Semalume::PargSource.compile(path)
     sidecar = JSON.parse(source.lint_meta_json)
