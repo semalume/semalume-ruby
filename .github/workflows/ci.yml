@@ -1,0 +1,59 @@
+name: ci
+
+# Compiler and formatting specs are self-contained once the grammars sibling
+# repository is checked out at ../grammars (the specs read ../../grammars/...
+# relative to spec/). Only the parsanol gem is needed; no compiled artifacts
+# or native extension are required.
+#
+# Not run here: spec/semalume_catalog_spec.rb and spec/semalume_data_spec.rb
+# need compiled build/artifacts and (for Catalog) the Magnus native extension
+# built from ext/semalume_native against semalume-rs.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      WORKSPACE: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: semalume-ruby
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - name: Install parsanol
+        run: gem install parsanol --no-document
+
+      - name: Checkout grammars sibling
+        run: git clone --depth 1 https://github.com/semalume/grammars.git "$WORKSPACE/grammars"
+
+      - name: Syntax-check Ruby sources
+        working-directory: semalume-ruby
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' file; do
+            ruby -c "$file" >/dev/null
+          done < <(find lib spec exe -type f \( -name '*.rb' -o -name 'semalume' \) -print0)
+
+      - name: Compiler specs
+        working-directory: semalume-ruby
+        run: ruby spec/semalume_compiler_spec.rb
+
+      - name: Formatting specs
+        working-directory: semalume-ruby
+        run: ruby spec/semalume_formatting_spec.rb
