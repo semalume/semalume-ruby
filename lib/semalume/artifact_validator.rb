@@ -101,6 +101,7 @@ module Semalume
       rescue GrammarArtifact::Error, PargSource::Error => e
         diagnostics << error("grammar-artifact", e.message)
       end
+      validate_delegate(envelope["delegate"], diagnostics) if envelope.key?("delegate") && !envelope["delegate"].nil?
 
       source_ref = envelope["source"] || {}
       source_path = File.expand_path(source_ref["file"].to_s, base_dir)
@@ -114,6 +115,51 @@ module Semalume
       end
 
       diagnostics
+    end
+
+    def validate_delegate(delegate, diagnostics)
+      unless delegate.is_a?(Hash)
+        diagnostics << error("invalid-delegate", "delegate must be an object")
+        return
+      end
+
+      case delegate["kind"]
+      when "delegating"
+        validate_delegate_ref(delegate["root"], "root", diagnostics)
+        validate_delegate_ref(delegate["language"], "language", diagnostics)
+        needle = delegate["needle"]
+        unless needle.is_a?(String) && !needle.empty?
+          diagnostics << error("invalid-delegate", "delegate needle must be a non-empty string")
+        end
+      when "literate"
+        validate_delegate_ref(delegate["base"], "base", diagnostics)
+        validate_delegate_ref(delegate["tex"], "tex", diagnostics)
+        style = delegate["style"]
+        unless %w[auto bird latex].include?(style)
+          diagnostics << error("invalid-delegate",
+                               "delegate style #{style.inspect} must be one of auto, bird, latex")
+        end
+      else
+        diagnostics << error("invalid-delegate",
+                             "delegate kind #{delegate["kind"].inspect} must be delegating or literate")
+      end
+    end
+
+    def validate_delegate_ref(ref, name, diagnostics)
+      unless ref.is_a?(Hash)
+        diagnostics << error("invalid-delegate", "delegate #{name} must be an object with language and entry")
+        return
+      end
+
+      language = ref["language"]
+      unless language.is_a?(String) && language.match?(/\A[a-z][a-z0-9_]*\z/)
+        diagnostics << error("invalid-delegate",
+                             "delegate #{name} language #{language.inspect} is not a valid language id")
+      end
+      entry = ref["entry"]
+      unless entry.is_a?(String) && !entry.empty?
+        diagnostics << error("invalid-delegate", "delegate #{name} entry must be a non-empty string")
+      end
     end
 
     def validate_selector(kind, selector, captures, diagnostics)

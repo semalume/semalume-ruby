@@ -13,14 +13,22 @@ module Semalume
     Binding = Struct.new(:kind, :selector, :role, :modifiers, :line, :column, keyword_init: true)
     Embed = Struct.new(:selector, :selector_kind, :grammar_file, :entry, :max_depth, :line, :column,
                        keyword_init: true)
+    Delegate = Struct.new(:root_grammar_file, :root_entry, :language_grammar_file, :language_entry,
+                          :needle, :line, :column, keyword_init: true)
+    Literate = Struct.new(:base_grammar_file, :base_entry, :tex_grammar_file, :tex_entry, :style,
+                          :line, :column, keyword_init: true)
     Document = Struct.new(:version, :language, :grammar_file, :grammar_entry, :grammar_line,
-                          :bindings, :embeds, :diagnostics, :file, keyword_init: true)
+                          :bindings, :embeds, :delegate, :literate, :diagnostics, :file,
+                          keyword_init: true)
 
     HEADER = /\Asemalume_semantics\s+"([^"]+)"\s+language\s+([a-z][a-z0-9_]*)\s*\{\s*\z/
     GRAMMAR = /\Agrammar\s+"([^"]+)"\s+entry\s+"([^"]+)"\s*\z/
     BINDING = /\A(rule|path)\s+([A-Za-z_][\w.]*)\s*->\s*scope\s+([A-Za-z_][\w.]*)(.*)\z/
     EMBED = /\Aembed\s+([A-Za-z_][\w.]*)\s+with\s+grammar\s+"([^"]+)"\s+entry\s+"([^"]+)"(?:\s+max_depth\s+(\d+))?\s*\z/
+    DELEGATE = /\Adelegate\s+root\s+"([^"]+)"\s+entry\s+"([^"]+)"\s+language\s+"([^"]+)"\s+entry\s+"([^"]+)"(?:\s+needle\s+"([^"]+)")?\s*\z/
+    LITERATE = /\Aliterate\s+base\s+"([^"]+)"\s+entry\s+"([^"]+)"\s+tex\s+"([^"]+)"\s+entry\s+"([^"]+)"(?:\s+style\s+"([^"]+)")?\s*\z/
     MODIFIER_TAIL = /\A(?:\s+modifier\s+[A-Za-z_][\w,]*)*\s*\z/
+    LITERATE_STYLES = %w[auto bird latex].freeze
 
     def initialize(text, file: nil)
       @text = text
@@ -30,8 +38,8 @@ module Semalume
     def parse
       diagnostics = []
       document = Document.new(version: nil, language: nil, grammar_file: nil, grammar_entry: nil,
-                              grammar_line: nil, bindings: [], embeds: [], diagnostics: diagnostics,
-                              file: @file)
+                              grammar_line: nil, bindings: [], embeds: [], delegate: nil,
+                              literate: nil, diagnostics: diagnostics, file: @file)
 
       lines = strip_comments(@text).each_line.to_a
       state = :header
@@ -69,6 +77,10 @@ module Semalume
             parse_binding(document, match, line_number, diagnostics)
           elsif (match = EMBED.match(line))
             parse_embed(document, match, line_number, diagnostics)
+          elsif (match = DELEGATE.match(line))
+            parse_delegate(document, match, line_number, diagnostics)
+          elsif (match = LITERATE.match(line))
+            parse_literate(document, match, line_number, diagnostics)
           else
             diagnostics << error("unexpected-statement", "unrecognized statement: #{line}", line_number)
           end
@@ -125,6 +137,36 @@ module Semalume
                                    grammar_file: match[2], entry: match[3],
                                    max_depth: max_depth, line: line_number,
                                    column: match.begin(0) + 1)
+    end
+
+    def parse_delegate(document, match, line_number, diagnostics)
+      if document.delegate || document.literate
+        diagnostics << error("duplicate-delegate",
+                             "only one delegate/literate declaration is allowed per file", line_number)
+        return
+      end
+      document.delegate = Delegate.new(root_grammar_file: match[1], root_entry: match[2],
+                                       language_grammar_file: match[3], language_entry: match[4],
+                                       needle: match[5] || "other", line: line_number,
+                                       column: match.begin(0) + 1)
+    end
+
+    def parse_literate(document, match, line_number, diagnostics)
+      if document.delegate || document.literate
+        diagnostics << error("duplicate-delegate",
+                             "only one delegate/literate declaration is allowed per file", line_number)
+        return
+      end
+      style = match[5] || "auto"
+      unless LITERATE_STYLES.include?(style)
+        diagnostics << error("invalid-delegate-style",
+                             "unknown literate style #{style.inspect} (expected auto, bird, or latex)",
+                             line_number)
+      end
+      document.literate = Literate.new(base_grammar_file: match[1], base_entry: match[2],
+                                       tex_grammar_file: match[3], tex_entry: match[4],
+                                       style: style, line: line_number,
+                                       column: match.begin(0) + 1)
     end
 
     def error(code, message, line)

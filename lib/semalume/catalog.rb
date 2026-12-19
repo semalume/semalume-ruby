@@ -395,9 +395,8 @@ module Semalume
 
       artifact = JSON.parse(File.read(semantics_path))
       out = []
-      Array(artifact["embedded"]).each do |embed|
-        nested = embed["language"]
-        next if nested.nil? || nested.empty? || seen[nested]
+      ArtifactVerify.direct_embedded_languages(artifact).each do |nested|
+        next if seen[nested]
 
         out << nested
         out.concat(embedded_closure(nested, seen))
