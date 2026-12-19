@@ -279,14 +279,31 @@ module Semalume
       out.sort.uniq
     end
 
-    # Direct embedded language ids declared in a compiled semantics package.
+    # Dependency language ids declared by a delegate/literate composition
+    # member: root + language for delegating, base + tex for literate.
+    def delegate_languages(semantics)
+      delegate = semantics.is_a?(Hash) ? semantics["delegate"] : nil
+      return [] unless delegate.is_a?(Hash)
+
+      refs = case delegate["kind"]
+             when "delegating" then [delegate["root"], delegate["language"]]
+             when "literate" then [delegate["base"], delegate["tex"]]
+             else []
+             end
+      refs.filter_map { |ref| ref.is_a?(Hash) ? ref["language"] : nil }
+          .reject { |language| language.nil? || language.empty? }
+    end
+
+    # Direct embedded language ids declared in a compiled semantics package,
+    # including delegate composition dependencies.
     def direct_embedded_languages(semantics)
-      Array(semantics["embedded"]).filter_map do |embed|
+      embedded = Array(semantics["embedded"]).filter_map do |embed|
         language = embed.is_a?(Hash) ? embed["language"] : nil
         next if language.nil? || language.empty?
 
         language
-      end.uniq.sort
+      end
+      (embedded + delegate_languages(semantics)).uniq.sort
     end
   end
 end

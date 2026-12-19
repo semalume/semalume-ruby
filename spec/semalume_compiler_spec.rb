@@ -37,6 +37,17 @@ module SpecSupport
     vocab_path
   end
 
+  def build_passthrough_grammar(dir, language)
+    grammar_path = File.join(dir, "#{language}.parg")
+    File.write(grammar_path, <<~PARG)
+      grammar SpecSimple version "1.0.0" {
+        body = ( *( ANY ) ) as text
+        entry main: body
+      }
+    PARG
+    grammar_path
+  end
+
   def compile_source(dir, language, source, vocabulary_path)
     path = File.join(dir, "#{language}.smls")
     File.write(path, source)
@@ -178,6 +189,119 @@ Dir.mktmpdir do |dir|
     index = JSON.parse(File.read(File.join(out_dir, "index.json")))
     raise "index version missing" unless index.dig("languages", "demo", "version") == "2.3.4"
     raise "builder result version missing" unless results.dig("demo", "version") == "2.3.4"
+  end
+
+  spec("compiles a delegating composition with no rule bindings") do
+    compose_dir = File.join(dir, "delegate_demo")
+    FileUtils.mkdir_p(compose_dir)
+    SpecSupport.build_passthrough_grammar(compose_dir, "demo_wrap")
+    SpecSupport.build_passthrough_grammar(compose_dir, "root_lang")
+    SpecSupport.build_passthrough_grammar(compose_dir, "inner_lang")
+    source = <<~SEMALUME
+      semalume_semantics "1.0" language demo_wrap {
+        grammar "demo_wrap.parg" entry "main"
+        delegate root "root_lang.parg" entry "main" language "inner_lang.parg" entry "main"
+      }
+    SEMALUME
+    compiler, result = SpecSupport.compile_source(compose_dir, "demo_wrap", source, vocabulary_path)
+    raise "compile failed: #{result.diagnostics.map(&:to_s)}" unless result.ok
+
+    artifact = result.artifact
+    expected = {
+      "kind" => "delegating",
+      "root" => { "language" => "root_lang", "entry" => "main" },
+      "language" => { "language" => "inner_lang", "entry" => "main" },
+      "needle" => "other",
+    }
+    raise "delegate mismatch: #{artifact["delegate"].inspect}" unless artifact["delegate"] == expected
+    raise "checksum mismatch" unless artifact["checksum"] == Semalume::CanonicalJSON.checksum(artifact)
+
+    output = compiler.write(result)
+    validated = Semalume::ArtifactValidator.new(output, vocabulary_path: vocabulary_path).validate
+    raise "validator failed: #{validated.diagnostics.map(&:to_s)}" unless validated.ok
+
+    direct = Semalume::ArtifactVerify.direct_embedded_languages(artifact)
+    raise "delegate deps missing from direct closure: #{direct.inspect}" unless direct == %w[inner_lang root_lang]
+    closure = Semalume::ArtifactVerify.embedded_closure(
+      "demo_wrap", { "demo_wrap" => direct, "root_lang" => ["nested"], "inner_lang" => [], "nested" => [] }
+    )
+    raise "delegate deps missing from transitive closure: #{closure.inspect}" unless closure == %w[inner_lang nested root_lang]
+  end
+
+  spec("compiles a literate composition with explicit and default style") do
+    compose_dir = File.join(dir, "literate_demo")
+    FileUtils.mkdir_p(compose_dir)
+    SpecSupport.build_passthrough_grammar(compose_dir, "literate_wrap")
+    SpecSupport.build_passthrough_grammar(compose_dir, "base_lang")
+    SpecSupport.build_passthrough_grammar(compose_dir, "tex_lang")
+    source = <<~SEMALUME
+      semalume_semantics "1.0" language literate_wrap {
+        grammar "literate_wrap.parg" entry "main"
+        literate base "base_lang.parg" entry "main" tex "tex_lang.parg" entry "main" style "bird"
+      }
+    SEMALUME
+    compiler, result = SpecSupport.compile_source(compose_dir, "literate_wrap", source, vocabulary_path)
+    raise "compile failed: #{result.diagnostics.map(&:to_s)}" unless result.ok
+
+    artifact = result.artifact
+    expected = {
+      "kind" => "literate",
+      "base" => { "language" => "base_lang", "entry" => "main" },
+      "tex" => { "language" => "tex_lang", "entry" => "main" },
+      "style" => "bird",
+    }
+    raise "delegate mismatch: #{artifact["delegate"].inspect}" unless artifact["delegate"] == expected
+    direct = Semalume::ArtifactVerify.direct_embedded_languages(artifact)
+    raise "literate deps missing: #{direct.inspect}" unless direct == %w[base_lang tex_lang]
+    output = compiler.write(result)
+    validated = Semalume::ArtifactValidator.new(output, vocabulary_path: vocabulary_path).validate
+    raise "validator failed: #{validated.diagnostics.map(&:to_s)}" unless validated.ok
+
+    default_source = source.sub(' style "bird"', "")
+    _compiler, default_result = SpecSupport.compile_source(compose_dir, "literate_wrap", default_source, vocabulary_path)
+    raise "default style compile failed: #{default_result.diagnostics.map(&:to_s)}" unless default_result.ok
+    raise "default style wrong" unless default_result.artifact.dig("delegate", "style") == "auto"
+  end
+
+  spec("rejects invalid delegate and literate declarations") do
+    compose_dir = File.join(dir, "delegate_errors")
+    FileUtils.mkdir_p(compose_dir)
+    SpecSupport.build_passthrough_grammar(compose_dir, "bad_wrap")
+    SpecSupport.build_passthrough_grammar(compose_dir, "root_lang")
+    SpecSupport.build_passthrough_grammar(compose_dir, "tex_lang")
+    header = <<~SEMALUME
+      semalume_semantics "1.0" language bad_wrap {
+        grammar "bad_wrap.parg" entry "main"
+    SEMALUME
+    cases = {
+      "duplicate-delegate" => header + <<~SEMALUME,
+        delegate root "root_lang.parg" entry "main" language "root_lang.parg" entry "main"
+        literate base "root_lang.parg" entry "main" tex "tex_lang.parg" entry "main"
+      }
+      SEMALUME
+      "invalid-delegate-style" => header + <<~SEMALUME,
+        literate base "root_lang.parg" entry "main" tex "tex_lang.parg" entry "main" style "fancy"
+      }
+      SEMALUME
+      "delegate-grammar" => header + <<~SEMALUME,
+        delegate root "missing.parg" entry "main" language "root_lang.parg" entry "main"
+      }
+      SEMALUME
+      "unknown-delegate-entry" => header + <<~SEMALUME,
+        delegate root "root_lang.parg" entry "nope" language "root_lang.parg" entry "main"
+      }
+      SEMALUME
+      "grammar-source-json" => header + <<~SEMALUME,
+        delegate root "root_lang.parg.json" entry "main" language "root_lang.parg" entry "main"
+      }
+      SEMALUME
+    }
+    cases.each do |code, source|
+      _compiler, result = SpecSupport.compile_source(compose_dir, "bad_wrap", source, vocabulary_path)
+      codes = result.errors.map(&:code)
+      raise "expected #{code} for source, got #{codes.inspect}" unless codes.include?(code)
+      raise "expected failure for #{code}" if result.ok
+    end
   end
 end
 

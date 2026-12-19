@@ -79,23 +79,86 @@ module Semalume
     private
 
     def validate_document(document, base_dir, diagnostics)
-      if document.grammar_file
-        grammar_path = File.expand_path(document.grammar_file, base_dir)
-        if grammar_path.end_with?(".json")
+      validate_grammar(document, base_dir, diagnostics)
+      validate_delegate(document, base_dir, diagnostics)
+    end
+
+    def validate_grammar(document, base_dir, diagnostics)
+      return unless document.grammar_file
+
+      grammar_path = File.expand_path(document.grammar_file, base_dir)
+      if grammar_path.end_with?(".json")
+        diagnostics << Diagnostic.new(
+          severity: :error, code: "grammar-source-json",
+          message: "grammar reference #{document.grammar_file.inspect} must name the .parg DSL source, not a compiled JSON package",
+          file: source_path, line: document.grammar_line, column: 1
+        )
+        return
+      end
+      artifact = load_grammar(grammar_path, document, diagnostics)
+      return unless artifact && artifact.entry?(document.grammar_entry)
+
+      captures = artifact.capture_names(document.grammar_entry)
+      validate_bindings(document, captures, diagnostics)
+      validate_embeds(document, captures, base_dir, diagnostics)
+    end
+
+    def validate_delegate(document, base_dir, diagnostics)
+      if document.delegate
+        validate_delegate_grammar(document.delegate.root_grammar_file, document.delegate.root_entry,
+                                  document.delegate.line, base_dir, diagnostics)
+        validate_delegate_grammar(document.delegate.language_grammar_file, document.delegate.language_entry,
+                                  document.delegate.line, base_dir, diagnostics)
+        needle = document.delegate.needle
+        if needle.nil? || needle.empty?
           diagnostics << Diagnostic.new(
-            severity: :error, code: "grammar-source-json",
-            message: "grammar reference #{document.grammar_file.inspect} must name the .parg DSL source, not a compiled JSON package",
-            file: source_path, line: document.grammar_line, column: 1
+            severity: :error, code: "invalid-delegate-needle",
+            message: "delegate needle must be a non-empty role name",
+            file: source_path, line: document.delegate.line, column: 1
           )
-          return
         end
-        artifact = load_grammar(grammar_path, document, diagnostics)
-        if artifact && artifact.entry?(document.grammar_entry)
-          captures = artifact.capture_names(document.grammar_entry)
-          validate_bindings(document, captures, diagnostics)
-          validate_embeds(document, captures, base_dir, diagnostics)
+      elsif document.literate
+        validate_delegate_grammar(document.literate.base_grammar_file, document.literate.base_entry,
+                                  document.literate.line, base_dir, diagnostics)
+        validate_delegate_grammar(document.literate.tex_grammar_file, document.literate.tex_entry,
+                                  document.literate.line, base_dir, diagnostics)
+      end
+    end
+
+    def validate_delegate_grammar(grammar_file, entry, line, base_dir, diagnostics)
+      nested_path = File.expand_path(grammar_file, base_dir)
+      if nested_path.end_with?(".json")
+        diagnostics << Diagnostic.new(
+          severity: :error, code: "grammar-source-json",
+          message: "delegate grammar reference #{grammar_file.inspect} must name the .parg DSL source, not a compiled JSON package",
+          file: source_path, line: line, column: 1
+        )
+      else
+        begin
+          nested = PargSource.compile(nested_path)
+          nested.verify_source!
+          unless nested.entry?(entry)
+            diagnostics << Diagnostic.new(
+              severity: :error, code: "unknown-delegate-entry",
+              message: "delegate grammar #{File.basename(nested_path)} has no entry #{entry.inspect}",
+              file: source_path, line: line, column: 1
+            )
+          end
+        rescue PargSource::Error => e
+          diagnostics << Diagnostic.new(
+            severity: :error, code: "delegate-grammar", message: e.message,
+            file: source_path, line: line, column: 1
+          )
         end
       end
+      language = embedded_language_name(grammar_file)
+      return if language.match?(/\A[a-z][a-z0-9_]*\z/)
+
+      diagnostics << Diagnostic.new(
+        severity: :error, code: "invalid-delegate-language",
+        message: "cannot derive a valid language identifier from #{grammar_file.inspect}",
+        file: source_path, line: line, column: 1
+      )
     end
 
     def load_grammar(path, document, diagnostics)
@@ -282,6 +345,33 @@ module Semalume
         }.sort_by { |entry| entry["selector"] },
         "diagnostics" => [],
       }
+      if document.delegate
+        envelope["delegate"] = {
+          "kind" => "delegating",
+          "root" => {
+            "language" => embedded_language_name(document.delegate.root_grammar_file),
+            "entry" => document.delegate.root_entry,
+          },
+          "language" => {
+            "language" => embedded_language_name(document.delegate.language_grammar_file),
+            "entry" => document.delegate.language_entry,
+          },
+          "needle" => document.delegate.needle,
+        }
+      elsif document.literate
+        envelope["delegate"] = {
+          "kind" => "literate",
+          "base" => {
+            "language" => embedded_language_name(document.literate.base_grammar_file),
+            "entry" => document.literate.base_entry,
+          },
+          "tex" => {
+            "language" => embedded_language_name(document.literate.tex_grammar_file),
+            "entry" => document.literate.tex_entry,
+          },
+          "style" => document.literate.style,
+        }
+      end
       CanonicalJSON.with_checksum(envelope)
     end
   end
