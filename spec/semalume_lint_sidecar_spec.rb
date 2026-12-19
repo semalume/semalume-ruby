@@ -52,6 +52,35 @@ Dir.mktmpdir do |dir|
     raise "checksum not recomputed" unless envelope["checksum"] == expected
   end
 
+  spec.call("strips compile-time metadata (source/docs/tests) out of the runtime envelope") do
+    source = Semalume::PargSource.compile(path)
+    envelope = source.envelope
+    %w[lint source docs tests].each do |field|
+      raise "envelope still carries #{field}" if envelope.key?(field)
+    end
+    raise "source_hash must stay in the runtime envelope" unless envelope["source_hash"].is_a?(String)
+    metadata = source.metadata
+    raise "sidecar missing source" unless metadata["source"].is_a?(String) && metadata["source"].include?("grammar Demo")
+    raise "sidecar missing tests" unless metadata["tests"].is_a?(Array) && !metadata["tests"].empty?
+    raise "sidecar missing docs" unless metadata["docs"].is_a?(Hash)
+    raise "checksum not recomputed over runtime payload" unless envelope["checksum"] == Parsanol::PARG::Compiler.checksum(envelope)
+  end
+
+  spec.call("seals the rich metadata sidecar bound to the stripped envelope checksum") do
+    source = Semalume::PargSource.compile(path)
+    text = source.metadata_json
+    sidecar = JSON.parse(text)
+    raise "wrong kind" unless sidecar["kind"] == "parg.lint-meta"
+    raise "wrong schema version" unless sidecar["schema_version"] == "1.0.0"
+    raise "checksum mismatch" unless sidecar["artifact_checksum"] == source.envelope["checksum"]
+    raise "missing lint payload" unless sidecar["lint"].is_a?(Hash)
+    raise "missing source" unless sidecar["source"].is_a?(String)
+    raise "missing docs" unless sidecar["docs"].is_a?(Hash)
+    raise "missing tests" unless sidecar["tests"].is_a?(Array)
+    raise "not sorted keys" unless text.start_with?('{"artifact_checksum":')
+    raise "missing trailing newline" unless text.end_with?("\n")
+  end
+
   spec.call("seals the lint sidecar bound to the envelope checksum") do
     source = Semalume::PargSource.compile(path)
     sidecar = JSON.parse(source.lint_meta_json)
