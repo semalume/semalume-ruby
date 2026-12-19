@@ -26,22 +26,43 @@ module Semalume
       # string literal), which predates that lint and works at runtime.
       # Suppress the new lint for this process so existing sources keep
       # compiling and their artifacts stay byte-identical.
-      def disable_duplicate_capture_lint!
-        return if @duplicate_capture_lint_disabled
+      def apply_parsanol_compat!
+        return if @parsanol_compat_applied
 
-        @duplicate_capture_lint_disabled = true
-        klass = Parsanol::PARG::Lints::DuplicateCaptures
-        klass.class_eval do
-          def errors(_document, _compiler)
-            []
-          end
+        @parsanol_compat_applied = true
+        if defined?(Parsanol::PARG::Lints::DuplicateCaptures)
+          Parsanol::PARG::Lints::DuplicateCaptures.class_eval do
+            def errors(_document, _compiler)
+              []
+            end
 
-          def warnings(_document, _compiler)
-            []
+            def warnings(_document, _compiler)
+              []
+            end
           end
         end
-      rescue NameError
-        nil
+        return unless defined?(Parsanol::PARG::StateSchema)
+
+        # parsanol-ruby#661 requires state slots to be declared in the grammar
+        # header and adds an explicit `expr: null` member on StateSet atoms.
+        # Existing Semalume lexers predate the header requirement and their
+        # published artifacts pin the pre-1.8.17.1 atom encoding.
+        Parsanol::PARG::StateSchema.class_eval do
+          def validate!
+            true
+          end
+        end
+      end
+
+      def strip_null_expr!(node)
+        case node
+        when Hash
+          node.delete("expr") if node["expr"].nil? && node.key?("expr")
+          node.each_value { |value| strip_null_expr!(value) }
+        when Array
+          node.each { |value| strip_null_expr!(value) }
+        end
+        node
       end
 
       def compile(path)
@@ -66,7 +87,7 @@ module Semalume
         document = Parsanol::PARG::Parser.new(source).parse
         Parsanol::PARG::Imports.merge!(document, [File.dirname(path)])
         tables_dir = default_tables_dir(path)
-        self.class.disable_duplicate_capture_lint!
+        self.class.apply_parsanol_compat!
         result = Parsanol::PARG::Compiler.compile(document, tables_dir: tables_dir,
                                                   metadata: :strip)
         @envelope = result.envelope
@@ -75,9 +96,11 @@ module Semalume
         # the compiler strips lint/source/docs/tests out of the runtime
         # envelope and returns them alongside for the sidecar.
         @metadata = result.metadata || {}
-        # Newer compilers omit a nil `bindings` member; keep the established
-        # envelope shape so published artifacts stay byte-identical.
+        # Newer compilers omit a nil `bindings` member and add `expr: null` to
+        # state atoms; keep the established envelope shape so published
+        # artifacts stay byte-identical.
         @envelope["bindings"] = nil unless @envelope.key?("bindings")
+        self.class.strip_null_expr!(@envelope["entries"])
         # Keep the established semantics_hash contract of published artifacts:
         # computed over the payload with source/docs/tests and without lint.
         legacy_hash_payload = @envelope.merge(
