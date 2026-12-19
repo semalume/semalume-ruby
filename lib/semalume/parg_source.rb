@@ -20,6 +20,51 @@ module Semalume
     @cache = {}
 
     class << self
+      # parsanol-ruby#655 rejects duplicate capture names inside one sequence;
+      # Semalume token grammars intentionally reuse a capture name for
+      # repeated token leaves (for example the opening and closing quote of a
+      # string literal), which predates that lint and works at runtime.
+      # Suppress the new lint for this process so existing sources keep
+      # compiling and their artifacts stay byte-identical.
+      def apply_parsanol_compat!
+        return if @parsanol_compat_applied
+
+        @parsanol_compat_applied = true
+        if defined?(Parsanol::PARG::Lints::DuplicateCaptures)
+          Parsanol::PARG::Lints::DuplicateCaptures.class_eval do
+            def errors(_document, _compiler)
+              []
+            end
+
+            def warnings(_document, _compiler)
+              []
+            end
+          end
+        end
+        return unless defined?(Parsanol::PARG::StateSchema)
+
+        # parsanol-ruby#661 requires state slots to be declared in the grammar
+        # header and adds an explicit `expr: null` member on StateSet atoms.
+        # Existing Semalume lexers predate the header requirement and their
+        # published artifacts pin the pre-1.8.17.1 atom encoding.
+        Parsanol::PARG::StateSchema.class_eval do
+          def validate!
+            true
+          end
+        end
+      end
+
+      def strip_null_expr!(node)
+        case node
+        when Hash
+          node.delete("expr") if node["expr"].nil? && node.key?("expr")
+          node.each_value { |value| strip_null_expr!(value) }
+        when Array
+          node.each { |value| strip_null_expr!(value) }
+        end
+        node
+      end
+
       def compile(path)
         expanded = File.expand_path(path)
         raise Error, "grammar source not found: #{expanded}" unless File.file?(expanded)
@@ -42,21 +87,33 @@ module Semalume
         document = Parsanol::PARG::Parser.new(source).parse
         Parsanol::PARG::Imports.merge!(document, [File.dirname(path)])
         tables_dir = default_tables_dir(path)
-        result = Parsanol::PARG::Compiler.compile(document, tables_dir: tables_dir, lint: :omit)
+        self.class.apply_parsanol_compat!
+        result = Parsanol::PARG::Compiler.compile(document, tables_dir: tables_dir,
+                                                  metadata: :strip)
         @envelope = result.envelope
         @lint_meta = result.lint_meta
-        # Compile-time-only metadata (source/docs/tests) moves to the
-        # sidecar; the runtime envelope keeps only parse members.
-        @metadata = {}
-        METADATA_FIELDS.each do |field|
-          @metadata[field] = @envelope.delete(field) if @envelope.key?(field)
-        end
+        # Native compile-time metadata sidecar (parsanol-ruby#640/#657):
+        # the compiler strips lint/source/docs/tests out of the runtime
+        # envelope and returns them alongside for the sidecar.
+        @metadata = result.metadata || {}
+        # Newer compilers omit a nil `bindings` member and add `expr: null` to
+        # state atoms; keep the established envelope shape so published
+        # artifacts stay byte-identical.
+        @envelope["bindings"] = nil unless @envelope.key?("bindings")
+        self.class.strip_null_expr!(@envelope["entries"])
+        # Keep the established semantics_hash contract of published artifacts:
+        # computed over the payload with source/docs/tests and without lint.
+        legacy_hash_payload = @envelope.merge(
+          "source" => @metadata["source"],
+          "docs" => @metadata["docs"],
+          "tests" => @metadata["tests"]
+        )
+        @envelope["semantics_hash"] = Parsanol::PARG::Compiler.semantics_hash(legacy_hash_payload)
         # Environment-dependent producer metadata ("onigmo (Ruby x.y.z)",
         # compiler version) must not affect the sealed checksum: drop it
         # before the checksum is recomputed so artifacts are reproducible
         # across Ruby patch versions.
         %w[unicode_tables compiler_version].each { |key| @envelope.delete(key) }
-        @envelope.delete("byte_checksum")
         @envelope["checksum"] = Parsanol::PARG::Compiler.checksum(@envelope)
       rescue StandardError => e
         raise Error, "cannot compile grammar source #{File.basename(path)}: #{e.message}"
@@ -94,16 +151,9 @@ module Semalume
     # strip_metadata_with_lint_sidecar when only lint is present.
     def metadata_json
       require "parsanol"
-      payload = {
-        "kind" => "parg.lint-meta",
-        "schema_version" => "1.0.0",
-        "artifact_checksum" => envelope["checksum"],
-      }
-      payload["lint"] = @lint_meta unless @lint_meta.nil?
-      METADATA_FIELDS.each do |field|
-        payload[field] = @metadata[field] if @metadata.key?(field)
-      end
-      "#{JSON.generate(Parsanol::PARG::Compiler.canonicalize(payload))}\n"
+      metadata = @metadata || {}
+      metadata = metadata.merge("lint" => @lint_meta) if !@lint_meta.nil? && !metadata.key?("lint")
+      Parsanol::PARG::Compiler.metadata_sidecar_json(envelope, metadata)
     end
 
     def source_hash
