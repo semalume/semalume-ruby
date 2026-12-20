@@ -13,7 +13,10 @@ module Semalume
         compile <source> [--vocabulary PATH] [-o PATH]   compile DSL source to a JSON package
           sources: .smls (semantics) .smlt (theme) .smlf (formatting)
         lint <source> [--vocabulary PATH] [--strict]      validate a DSL source
-        validate <package.json> [--vocabulary PATH]       validate a compiled package
+        validate [<package.json> | <language-dir> | --language-dir DIR | --classification C --grammar G]
+                 [--vocabulary PATH] [--build-dir DIR] [--theme T] [--lint L]
+                 [--grammar G]
+                                                          validate a compiled package, artifact pair or language directory
         build [--vocabulary PATH] [--roots DIR]           compile all DSL sources to build outputs
         version                                           print compiler version
         data <command> [options]                          manage the shared Semalume data cache
@@ -65,10 +68,19 @@ module Semalume
     private
 
     def options(argv)
-      opts = { vocabulary: ENV["SEMALUME_VOCABULARY"], output: nil, strict: false }
+      opts = {
+        vocabulary: ENV["SEMALUME_VOCABULARY"], output: nil, strict: false, build_dir: nil,
+        language_dir: nil, classification: nil, grammar: nil, theme: nil, lint: nil
+      }
       parser = OptionParser.new do |o|
         o.on("--vocabulary PATH") { |value| opts[:vocabulary] = value }
         o.on("-o PATH", "--output PATH") { |value| opts[:output] = value }
+        o.on("--build-dir DIR") { |value| opts[:build_dir] = value }
+        o.on("--language-dir DIR") { |value| opts[:language_dir] = value }
+        o.on("--classification PATH") { |value| opts[:classification] = value }
+        o.on("--grammar PATH") { |value| opts[:grammar] = value }
+        o.on("--theme PATH") { |value| opts[:theme] = value }
+        o.on("--lint PATH") { |value| opts[:lint] = value }
         o.on("--strict") { opts[:strict] = true }
       end
       parser.parse!(argv)
@@ -187,35 +199,77 @@ module Semalume
       end
     end
 
+    def model_artifact_errors(path, expected_kind)
+      envelope = JSON.parse(File.read(path))
+      errors = []
+      errors << "kind #{envelope["kind"].inspect} != #{expected_kind.inspect}" unless envelope["kind"] == expected_kind
+      errors << "schema_version #{envelope["schema_version"].inspect}" unless envelope["schema_version"] == "1.0.0"
+      if envelope.key?("checksum")
+        computed = CanonicalJSON.checksum(envelope, excluded: %w[checksum byte_checksum])
+        errors << "checksum mismatch" unless envelope["checksum"] == computed
+      end
+      errors
+    rescue JSON::ParserError, Errno::ENOENT, NoMethodError => e
+      ["cannot validate #{path}: #{e.message}"]
+    end
+
+    def validate_language_dir(dir, opts)
+      return 64 unless require_vocabulary(opts)
+
+      result = LanguageValidator.new(dir, vocabulary_path: opts[:vocabulary], build_dir: opts[:build_dir]).validate
+      report(result)
+      @stdout.puts(result.ok ? "language valid" : "language invalid")
+      result.ok ? 0 : 1
+    end
+
+    def validate_artifact(opts, path = nil)
+      artifact = path || opts[:classification]
+      result = ArtifactValidator.new(
+        artifact,
+        vocabulary_path: opts[:vocabulary],
+        grammar_override: path ? nil : opts[:grammar]
+      ).validate
+      report(result)
+      ok = result.ok
+      if opts[:theme]
+        kind = opts[:theme].end_with?(".smlf.json") ? "semalume.formatting" : "semalume.theme"
+        errors = model_artifact_errors(opts[:theme], kind)
+        errors.each { |message| @stderr.puts("error: #{message}") }
+        ok &&= errors.empty?
+      end
+      if opts[:lint]
+        lint_result = SemanticLintValidator.new(opts[:lint]).validate
+        report(lint_result)
+        ok &&= lint_result.ok
+      end
+      @stdout.puts(ok ? "artifact valid" : "artifact invalid")
+      ok ? 0 : 1
+    end
+
     def validate(argv)
       opts, path = options(argv)
+      return validate_language_dir(opts[:language_dir], opts) if opts[:language_dir]
+      return validate_artifact(opts) if opts[:classification]
       return 64 unless path
+      return 64 unless File.exist?(path)
+
+      if File.directory?(path)
+        return validate_language_dir(path, opts)
+      end
       return 64 unless File.file?(path)
 
       case path
       when /\.smls\.json\z/
-        return 64 unless require_vocabulary(opts)
-
-        result = ArtifactValidator.new(path, vocabulary_path: opts[:vocabulary]).validate
-        report(result)
-        @stdout.puts(result.ok ? "artifact valid" : "artifact invalid")
-        result.ok ? 0 : 1
+        validate_artifact(opts, path)
       when /\.(smla)\.json\z/
         @stderr.puts "error: semalume.appearance packages are retired; use a derived semalume.theme package (.smlt.json)"
         1
       when /\.(smlt|smlf)\.json\z/
-        envelope = JSON.parse(File.read(path))
         expected = {
           "smlt" => "semalume.theme",
           "smlf" => "semalume.formatting",
         }[Regexp.last_match(1)]
-        errors = []
-        errors << "kind #{envelope["kind"].inspect} != #{expected.inspect}" unless envelope["kind"] == expected
-        errors << "schema_version #{envelope["schema_version"].inspect}" unless envelope["schema_version"] == "1.0.0"
-        if envelope.key?("checksum")
-          computed = CanonicalJSON.checksum(envelope, excluded: %w[checksum byte_checksum])
-          errors << "checksum mismatch" unless envelope["checksum"] == computed
-        end
+        errors = model_artifact_errors(path, expected)
         errors.each { |message| @stderr.puts "error: #{message}" }
         @stdout.puts(errors.empty? ? "artifact valid" : "artifact invalid")
         errors.empty? ? 0 : 1
