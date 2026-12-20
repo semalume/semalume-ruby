@@ -57,3 +57,7 @@ jobs:
       - name: Formatting specs
         working-directory: semalume-ruby
         run: ruby spec/semalume_formatting_spec.rb
+
+      - name: Language validator specs
+        working-directory: semalume-ruby
+        run: ruby spec/semalume_language_validator_spec.rb

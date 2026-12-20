@@ -175,8 +175,18 @@ exe/semalume compile path/to/lang.smls --vocabulary grammars/vocabulary/semalume
 exe/semalume compile path/to/theme.slt --vocabulary grammars/vocabulary/semalume-vocabulary.json -o theme.smlt.json
 exe/semalume lint path/to/lang.smls --vocabulary grammars/vocabulary/semalume-vocabulary.json
 exe/semalume validate lang.smls.json --vocabulary grammars/vocabulary/semalume-vocabulary.json
+exe/semalume validate languages/json --vocabulary grammars/vocabulary/semalume-vocabulary.json --build-dir build/artifacts/languages
+exe/semalume validate --classification build/artifacts/languages/json/json.smls.json \
+  --grammar build/artifacts/languages/json/json.parg.json --vocabulary grammars/vocabulary/semalume-vocabulary.json
 exe/semalume build --roots .
 ```
+
+`semalume validate` accepts a compiled package (`.smls.json`, `.smlt.json`, `.smlf.json`), a
+language directory (manifest contract/provenance, DSL source hashes, `grammar_source` pin,
+compiled packages in the build tree, semantic-lint package, corpus invariants; via positional
+`<dir>` or `--language-dir DIR`), an artifact pair (`--classification C --grammar G`), and the
+optional `--theme T` / `--lint L` package checks. It matches `semalume-rs validate` (same modes,
+diagnostic codes and messages).
 
 `semalume build` compiles all language, theme, and formatting DSL sources under their source
 directories into `build/artifacts/` (languages, themes, formatting). Grammar sources (`.parg`)

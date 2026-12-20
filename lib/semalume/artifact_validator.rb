@@ -17,9 +17,11 @@ module Semalume
       end
     end
 
-    def initialize(artifact_path, vocabulary_path:)
+    def initialize(artifact_path, vocabulary_path: nil, source_dir: nil, grammar_override: nil)
       @artifact_path = File.expand_path(artifact_path)
-      @vocabulary_path = vocabulary_path
+      @vocabulary_path = vocabulary_path && File.expand_path(vocabulary_path)
+      @source_dir = source_dir && File.expand_path(source_dir)
+      @grammar_override = grammar_override && File.expand_path(grammar_override)
     end
 
     def validate
@@ -53,27 +55,33 @@ module Semalume
         diagnostics << error("checksum-mismatch", "stored checksum #{envelope["checksum"].inspect} does not match computed #{recomputed}")
       end
 
-      vocabulary = Vocabulary.load(@vocabulary_path)
-      if envelope["vocabulary_version"] != vocabulary.version
+      vocabulary = @vocabulary_path ? Vocabulary.load(@vocabulary_path) : nil
+      if vocabulary && envelope["vocabulary_version"] != vocabulary.version
         diagnostics << error("vocabulary-version",
                              "artifact vocabulary_version #{envelope["vocabulary_version"].inspect} does not match vocabulary #{vocabulary.version}")
       end
 
       bindings = envelope["bindings"] || []
-      bindings.each do |binding|
-        unless vocabulary.role?(binding["role"])
-          diagnostics << error("unknown-role", "binding #{binding["selector"].inspect} uses unknown role #{binding["role"].inspect}")
-        end
-        Array(binding["modifiers"]).each do |modifier|
-          unless vocabulary.modifier?(modifier)
-            diagnostics << error("unknown-modifier",
-                                 "binding #{binding["selector"].inspect} uses unknown modifier #{modifier.inspect}")
+      if vocabulary
+        bindings.each do |binding|
+          unless vocabulary.role?(binding["role"])
+            diagnostics << error("unknown-role", "binding #{binding["selector"].inspect} uses unknown role #{binding["role"].inspect}")
+          end
+          Array(binding["modifiers"]).each do |modifier|
+            unless vocabulary.modifier?(modifier)
+              diagnostics << error("unknown-modifier",
+                                   "binding #{binding["selector"].inspect} uses unknown modifier #{modifier.inspect}")
+            end
           end
         end
       end
 
       grammar_ref = envelope["grammar"] || {}
-      grammar_path = File.expand_path(grammar_ref["file"].to_s, base_dir)
+      grammar_path = if @grammar_override
+                       @grammar_override
+                     else
+                       resolve_grammar_path(grammar_ref["file"].to_s, base_dir)
+                     end
       begin
         grammar = if grammar_path.end_with?(".parg")
                     PargSource.compile(grammar_path)
@@ -104,17 +112,42 @@ module Semalume
       validate_delegate(envelope["delegate"], diagnostics) if envelope.key?("delegate") && !envelope["delegate"].nil?
 
       source_ref = envelope["source"] || {}
-      source_path = File.expand_path(source_ref["file"].to_s, base_dir)
+      source_path = resolve_source_path(source_ref["file"].to_s, base_dir)
       if File.file?(source_path)
         actual = "sha256:#{Digest::SHA256.hexdigest(File.read(source_path))}"
         if source_ref["hash"] != actual
           diagnostics << error("source-hash-mismatch", "source hash #{source_ref["hash"].inspect} does not match #{actual}")
         end
       else
-        diagnostics << warning("source-missing", "source file #{File.basename(source_path)} is not next to the artifact")
+        diagnostics << warning("source-missing", "source file #{File.basename(source_path)} not found")
       end
 
       diagnostics
+    end
+
+    # Prefers the source grammar next to the artifact; a build tree keeps the
+    # sealed <grammar>.parg.json next to <language>.smls.json, and a separate
+    # source directory (language directory) holds the DSL source.
+    def resolve_grammar_path(file, base_dir)
+      candidate = File.expand_path(file, base_dir)
+      return candidate if File.file?(candidate)
+
+      built = "#{candidate}.json"
+      return built if File.file?(built)
+
+      if @source_dir
+        source_candidate = File.expand_path(file, @source_dir)
+        return source_candidate if File.file?(source_candidate)
+      end
+      candidate
+    end
+
+    def resolve_source_path(file, base_dir)
+      [@source_dir, base_dir].compact.each do |dir|
+        candidate = File.expand_path(file, dir)
+        return candidate if File.file?(candidate)
+      end
+      File.expand_path(file, @source_dir || base_dir)
     end
 
     def validate_delegate(delegate, diagnostics)

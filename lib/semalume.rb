@@ -14,6 +14,8 @@ module Semalume
   autoload :Vocabulary, "semalume/vocabulary"
   autoload :GrammarArtifact, "semalume/grammar_artifact"
   autoload :ArtifactValidator, "semalume/artifact_validator"
+  autoload :LanguageValidator, "semalume/language_validator"
+  autoload :SemanticLintValidator, "semalume/semantic_lint_validator"
   autoload :Runtime, "semalume/runtime"
   autoload :TokenStream, "semalume/runtime"
   autoload :Token, "semalume/runtime"
