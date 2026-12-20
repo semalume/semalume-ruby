@@ -47,6 +47,26 @@ spec("SemanticStream exposes typed source, provenance, tokens and diagnostics") 
   raise "diagnostic" unless diagnostic.warning? && diagnostic.end_offset == 2 && diagnostic.column == 2
 end
 
+spec("TokenStream exposes typed tokens and StreamDiagnostic diagnostics") do
+  payload = {
+    "language" => "json",
+    "entry" => "main",
+    "tokens" => [{ "offset" => 0, "length" => 3, "line" => 1, "column" => 1,
+                   "role" => "text", "modifiers" => [] }],
+    "diagnostics" => [
+      { "code" => "recovery", "severity" => "error", "message" => "bad",
+        "offset" => 1, "endOffset" => 2, "line" => 1, "column" => 2 },
+    ],
+  }
+  stream = Semalume::TokenStream.new(payload)
+  raise "tokens" unless stream.tokens.first.role == "text"
+  diagnostic = stream.diagnostics.first
+  raise "typed diagnostic" unless diagnostic.is_a?(Semalume::StreamDiagnostic)
+  raise "diagnostic" unless diagnostic.error? && diagnostic.code == "recovery" && diagnostic.end_offset == 2
+  raise "errors" unless stream.errors.map(&:code) == ["recovery"]
+  raise "reconstructs" unless stream.reconstructs?("abc")
+end
+
 spec("Encoded token results expose legend, encoding, result id and data") do
   payload = {
     "kind" => "semalume.semantic-tokens",
