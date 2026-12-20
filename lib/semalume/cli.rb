@@ -15,7 +15,7 @@ module Semalume
         lint <source> [--vocabulary PATH] [--strict]      validate a DSL source
         validate [<package.json> | <language-dir> | --language-dir DIR | --classification C --grammar G]
                  [--vocabulary PATH] [--build-dir DIR] [--theme T] [--lint L]
-                 [--grammar G]
+                 [--grammar G] [--languages-dir DIR]
                                                           validate a compiled package, artifact pair or language directory
         build [--vocabulary PATH] [--roots DIR]           compile all DSL sources to build outputs
         version                                           print compiler version
@@ -70,13 +70,15 @@ module Semalume
     def options(argv)
       opts = {
         vocabulary: ENV["SEMALUME_VOCABULARY"], output: nil, strict: false, build_dir: nil,
-        language_dir: nil, classification: nil, grammar: nil, theme: nil, lint: nil
+        language_dir: nil, classification: nil, grammar: nil, theme: nil, lint: nil,
+        languages_dir: nil
       }
       parser = OptionParser.new do |o|
         o.on("--vocabulary PATH") { |value| opts[:vocabulary] = value }
         o.on("-o PATH", "--output PATH") { |value| opts[:output] = value }
         o.on("--build-dir DIR") { |value| opts[:build_dir] = value }
         o.on("--language-dir DIR") { |value| opts[:language_dir] = value }
+        o.on("--languages-dir DIR") { |value| opts[:languages_dir] = value }
         o.on("--classification PATH") { |value| opts[:classification] = value }
         o.on("--grammar PATH") { |value| opts[:grammar] = value }
         o.on("--theme PATH") { |value| opts[:theme] = value }
@@ -222,6 +224,29 @@ module Semalume
       result.ok ? 0 : 1
     end
 
+    def validate_languages_dir(root, opts)
+      return 64 unless require_vocabulary(opts)
+
+      ids = Dir.children(root).sort.select { |id| File.file?(File.join(root, id, "manifest.json")) }
+      failed = 0
+      ids.each do |id|
+        dir = File.join(root, id)
+        result = LanguageValidator.new(dir, vocabulary_path: opts[:vocabulary], build_dir: opts[:build_dir]).validate
+        next if result.ok
+
+        @stderr.puts("#{id}: language invalid")
+        report(result)
+        failed += 1
+      end
+      if failed.zero?
+        @stdout.puts("languages valid: #{ids.length}/#{ids.length}")
+        0
+      else
+        @stdout.puts("languages invalid: #{failed}/#{ids.length}")
+        1
+      end
+    end
+
     def validate_artifact(opts, path = nil)
       artifact = path || opts[:classification]
       result = ArtifactValidator.new(
@@ -248,6 +273,7 @@ module Semalume
 
     def validate(argv)
       opts, path = options(argv)
+      return validate_languages_dir(opts[:languages_dir], opts) if opts[:languages_dir]
       return validate_language_dir(opts[:language_dir], opts) if opts[:language_dir]
       return validate_artifact(opts) if opts[:classification]
       return 64 unless path

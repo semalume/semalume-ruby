@@ -7,7 +7,16 @@ module Semalume
     attr_reader :version, :roles, :modifiers, :path
 
     def self.load(path)
-      new(JSON.parse(File.read(path)), path: path)
+      expanded = File.expand_path(path)
+      stat = File.stat(expanded)
+      stamp = [stat.mtime, stat.size]
+      cached = @cache && @cache[expanded]
+      return cached[1] if cached && cached[0] == stamp
+
+      vocabulary = new(JSON.parse(File.read(expanded)), path: path)
+      @cache ||= {}
+      @cache[expanded] = [stamp, vocabulary]
+      vocabulary
     end
 
     def initialize(data, path: nil)

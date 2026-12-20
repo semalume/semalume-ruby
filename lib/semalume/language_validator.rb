@@ -202,7 +202,8 @@ module Semalume
         smls = load_json(smls_out, "compiled semantics package", diagnostics)
         if smls
           semantics_checksum = smls["checksum"]
-          result = ArtifactValidator.new(smls_out, vocabulary_path: vocabulary_path, source_dir: language_dir).validate
+          result = ArtifactValidator.new(smls_out, vocabulary_path: vocabulary_path, source_dir: language_dir,
+                                                   grammar_artifact: grammar_artifact).validate
           diagnostics.concat(result.diagnostics)
 
           if smls["language"] && smls["language"] != language

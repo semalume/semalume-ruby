@@ -184,7 +184,8 @@ exe/semalume build --roots .
 `semalume validate` accepts a compiled package (`.smls.json`, `.smlt.json`, `.smlf.json`), a
 language directory (manifest contract/provenance, DSL source hashes, `grammar_source` pin,
 compiled packages in the build tree, semantic-lint package, corpus invariants; via positional
-`<dir>` or `--language-dir DIR`), an artifact pair (`--classification C --grammar G`), and the
+`<dir>` or `--language-dir DIR`), a whole languages tree (`--languages-dir DIR`, validated in
+one process), an artifact pair (`--classification C --grammar G`), and the
 optional `--theme T` / `--lint L` package checks. It matches `semalume-rs validate` (same modes,
 diagnostic codes and messages).
 
