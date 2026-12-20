@@ -1,6 +1,17 @@
 ext/semalume_native/target/
+target/
+pkg/
 lib/semalume_native.bundle
+lib/semalume/*/semalume_native.*
 *.gem
 .DS_Store
 
 data/
+Gemfile.lock
+tmp/
+ext/semalume_native/Makefile
+ext/semalume_native/mkmf.log
+ext/semalume_native/*.bundle
+ext/semalume_native/*.bundle.dSYM/
+ext/semalume_native/*.so
+ext/semalume_native/*.dll

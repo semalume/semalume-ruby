@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["ext/semalume_native"]
+
+[profile.release]
+opt-level = 3
+lto = "off"
+codegen-units = 1

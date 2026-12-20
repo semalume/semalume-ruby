@@ -5,6 +5,7 @@ require_relative "lib/semalume/version"
 Gem::Specification.new do |spec|
   spec.name          = "semalume"
   spec.version       = Semalume::VERSION
+  spec.platform      = Gem::Platform::RUBY
   spec.authors       = ["Ribose Inc."]
   spec.email         = ["open.source@ribose.com"]
 
@@ -13,13 +14,13 @@ Gem::Specification.new do |spec|
   spec.homepage      = "https://github.com/semalume/semalume-ruby"
   spec.license       = "BSD-2-Clause"
 
-  data_files = File.directory?("data") ? Dir.glob("data/**/*") : []
+  data_files = File.directory?("data") ? Dir.glob("data/**/*").select { |f| File.file?(f) } : []
   spec.files         = Dir.glob("lib/**/*.rb") + data_files + [
     "exe/semalume", "README.md",
-    "ext/semalume_native/Cargo.toml", "ext/semalume_native/Cargo.lock",
+    "Cargo.toml", "Cargo.lock", ".cargo/config.toml",
+    "ext/semalume_native/Cargo.toml",
     "ext/semalume_native/build.rs", "ext/semalume_native/extconf.rb",
-    "ext/semalume_native/src/lib.rs",
-    "ext/semalume_native/.cargo/config.toml"
+    "ext/semalume_native/src/lib.rs"
   ]
   spec.extensions    = ["ext/semalume_native/extconf.rb"]
   spec.bindir        = "exe"
