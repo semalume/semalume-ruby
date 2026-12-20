@@ -176,7 +176,11 @@ module Semalume
       unless grammar_source["sha256"].to_s.match?(/\Asha256:[0-9a-f]{64}\z/)
         diagnostics << error("grammar-source", "grammar_source.sha256 must be a sha256 digest", file: manifest_path)
       end
-      if source_hashes["grammar"] && grammar_source["sha256"] != source_hashes["grammar"]
+      profile = grammar_source["profile"]
+      if profile && !%w[tokenizer parser].include?(profile)
+        diagnostics << error("grammar-source", "grammar_source.profile must be tokenizer or parser", file: manifest_path)
+      end
+      if source_hashes["grammar"] && profile != "parser" && grammar_source["sha256"] != source_hashes["grammar"]
         diagnostics << error("grammar-source", "grammar_source.sha256 does not match materialized grammar source", file: manifest_path)
       end
     end
