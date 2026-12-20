@@ -95,7 +95,7 @@ module Semalume
         unless LINT_KINDS.include?(rule["kind"])
           diagnostics << error("lint-rule-kind", "rule #{code}: unknown kind #{rule["kind"].inspect}")
         end
-        if rule["normalize"] && !%w[exact lowercase uppercase].include?(rule["normalize"])
+        if rule["normalize"] && !%w[exact lowercase uppercase unquoted].include?(rule["normalize"])
           diagnostics << error("lint-rule-normalize", "rule #{code}: unknown normalize #{rule["normalize"].inspect}")
         end
         SELECTOR_COLLECTIONS.each do |collection|
