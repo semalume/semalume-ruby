@@ -185,16 +185,21 @@ compiled JSON.
 
 ## Native extension
 
-`ext/semalume_native` is a Magnus cdylib that builds against the sibling `semalume-rs` crate via
-`rb_sys` (`extconf.rb`). Build the extension for local development with:
+`ext/semalume_native` is a Magnus cdylib that builds against the `semalume-rs` crate via
+`rb_sys` (`extconf.rb`). Release builds publish precompiled platform gems (Linux x86_64/aarch64
+GNU and musl, macOS arm64/x86_64, Windows x64/arm64 UCRT) built with
+`oxidize-rb/actions/cross-gem`; installing those requires no Rust toolchain. The `ruby`
+platform source gem remains available and compiles on install.
+
+Build the extension for local development with:
 
 ```sh
-cd ext/semalume_native && cargo build --offline
-cp target/debug/libsemalume_native.dylib ../../lib/semalume_native.bundle
+bundle exec rake compile
 ```
 
-`gem build semalume.gemspec` packages the Ruby classes, CLI, and the extension sources
-(`spec.extensions`) for release builds.
+`gem build semalume.gemspec` packages the Ruby classes, CLI, bundled data, and the extension
+sources (`spec.extensions`) for the source gem. The cross-gem workflows assemble the
+per-platform gems under `lib/semalume/<ruby-abi>/semalume_native.<dlext>`.
 
 ## Compiler API
 

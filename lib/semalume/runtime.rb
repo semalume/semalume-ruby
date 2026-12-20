@@ -1,7 +1,16 @@
 # frozen_string_literal: true
 
 require "json"
-require "semalume_native"
+
+begin
+  require "semalume/#{RUBY_VERSION.split(".").take(2).join(".")}/semalume_native"
+rescue LoadError
+  begin
+    require "semalume/semalume_native"
+  rescue LoadError
+    require "semalume_native"
+  end
+end
 
 module Semalume
   Token = Struct.new(:offset, :length, :line, :column, :role, :modifiers, :language,
