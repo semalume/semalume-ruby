@@ -202,6 +202,7 @@ Dir.mktmpdir do |dir|
         "code" => "demo-001",
         "severity" => "error",
         "kind" => "duplicate-declaration",
+        "normalize" => "unquoted",
         "declarations" => [{ "capture" => "ident" }],
       },
     ]
@@ -223,6 +224,14 @@ Dir.mktmpdir do |dir|
     result = Semalume::SemanticLintValidator.new(lint_path, language: "demo").validate
     codes = result.errors.map(&:code)
     raise "expected lint-rule-severity, got #{codes.inspect}" unless codes.include?("lint-rule-severity")
+
+    lint["rules"][0]["severity"] = "error"
+    lint["rules"][0]["normalize"] = "folded"
+    lint["checksum"] = Semalume::CanonicalJSON.checksum(lint)
+    File.write(lint_path, JSON.pretty_generate(lint) + "\n")
+    result = Semalume::SemanticLintValidator.new(lint_path, language: "demo").validate
+    codes = result.errors.map(&:code)
+    raise "expected lint-rule-normalize, got #{codes.inspect}" unless codes.include?("lint-rule-normalize")
   end
 end
 
