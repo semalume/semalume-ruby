@@ -45,7 +45,34 @@ puts "Test 5: Semantic stream..."
 payload = JSON.parse(catalog.semantic_stream_json("json", input))
 fail!("wrong semantic stream kind") unless payload["kind"] == "semalume.semantic-stream"
 fail!("wrong semantic stream language") unless payload["language"] == "json"
+semantic = catalog.semantic_stream("json", input)
+fail!("typed semantic stream kind") unless semantic.kind == "semalume.semantic-stream"
+fail!("typed semantic stream language") unless semantic.language == "json"
+fail!("typed semantic stream provenance") unless semantic.provenance.engine_name == "semalume-rs"
+fail!("typed semantic stream id") unless semantic.id.to_s.start_with?("sha256:")
+fail!("typed semantic stream tokens") unless semantic.tokens.length == payload["tokens"].length && semantic.reconstructs?(input)
 puts "  PASS: semantic stream"
+
+puts "Test 6: Typed runtime result objects..."
+runtime = catalog.runtime("json")
+tokens = runtime.semantic_tokens(input)
+fail!("semantic tokens legend") unless tokens.legend.token_types.is_a?(Array) && !tokens.data.empty?
+fail!("semantic tokens encoding") unless tokens.encoding == "utf-16"
+editor = runtime.editor_tokens(input)
+fail!("editor tokens kind") unless editor.kind == "semalume.editor-tokens"
+fail!("editor tokens data") unless !editor.data.empty?
+formatted = runtime.format(input)
+fail!("format result") unless formatted.kind == "semalume.format-edits" && formatted.formatted.is_a?(String)
+tree = runtime.cst(input)
+fail!("cst complete") unless tree.complete? && tree.root_node
+fail!("cst nodes") unless tree.nodes.any?(&:leaf?)
+fail!("cst text slice") unless !tree.text(input, tree.root).empty?
+presentation = runtime.present(input, theme_json: catalog.theme_json("github"),
+                                      vocabulary_json: catalog.vocabulary_json)
+fail!("presentation kind") unless presentation.kind == "semalume.presentation"
+fail!("presentation theme") unless presentation.theme.id == "github"
+fail!("presentation spans") unless presentation.spans.any? && presentation.spans.first.style.foreground.is_a?(String)
+puts "  PASS: typed result objects"
 
 puts ""
 puts "All tests passed!"

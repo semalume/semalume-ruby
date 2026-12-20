@@ -20,17 +20,35 @@ stream = runtime.tokenize('{"a": [1, true]}')
 stream.tokens.each { |token| puts "#{token.role}: #{token.offset},#{token.length}" }
 
 runtime.render_html('{"a": 1}', theme_json: theme)
-runtime.present_json('{"a": 1}', theme_json: theme, vocabulary_json: vocabulary)
+presentation = runtime.present('{"a": 1}', theme_json: theme, vocabulary_json: vocabulary)
+presentation.spans.first.style.foreground
 runtime.render_latex('{"a": 1}', theme_json: theme, vocabulary_json: vocabulary)
 runtime.render_pdf('{"a": 1}', theme_json: theme, vocabulary_json: vocabulary) # binary String
 runtime.render_docx('{"a": 1}', theme_json: theme, vocabulary_json: vocabulary) # .docx bytes
-runtime.semantic_tokens('{"a": 1}', encoding: "utf-16")
-runtime.cst('{"a": 1}')
-runtime.format('{"a":1}', model_json: File.read("build/artifacts/formatting/json.smlf.json"))
+tokens = runtime.semantic_tokens('{"a": 1}', encoding: "utf-16")
+tokens.legend.type_name(tokens.data[0].to_i)
+tree = runtime.cst('{"a": 1}')
+tree.root_node.kind
+tree.text('{"a": 1}', tree.root)
+format = runtime.format('{"a":1}', model_json: File.read("build/artifacts/formatting/json.smlf.json"))
+format.formatted
+stream = runtime.semantic_stream('{"a": 1}')
+stream.tokens.map(&:role)
+stream.provenance.engine_name
 ```
 
 Classes: `Semalume::Runtime`, `Semalume::Token`, `Semalume::TokenStream`, and
 `SemalumeNative::Runtime` (the stateful native class caching loaded artifacts).
+Runtime results are typed objects (no hash key access): `Semalume::SemanticStream`
+(`source` → `SourceIdentity`, `provenance` → `Provenance`, `tokens`, `diagnostics`
+→ `StreamDiagnostic`, `id`), `Semalume::SemanticTokens` / `Semalume::EditorTokens`
+(`encoding`, `legend` → `TokenLegend` with `type_name`/`modifier_names`, `result_id`,
+`data`), `Semalume::FormatResult` (`edits` → `FormatEdit`, `formatted`, `changed?`),
+`Semalume::Cst` (`root`/`root_node`, `nodes` → `CstNode` with `leaf?`/`recovery?`/
+`trivia?`/`range`, `node(id)`, `children_of`, `text(input, node)`, `complete?`), and
+`Semalume::Presentation` (`theme` → `ThemeRef`, `profile`, `media`, `spans` →
+`PresentationSpan` with `style` → `PresentationStyle`). The raw `*_json` methods
+remain available for callers that need the canonical JSON payload.
 
 ## Highlighting facade
 

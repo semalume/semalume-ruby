@@ -65,6 +65,10 @@ module Semalume
       @native.semantic_stream_json(input, entry || @entry)
     end
 
+    def semantic_stream(input, entry: nil)
+      SemanticStream.new(JSON.parse(semantic_stream_json(input, entry: entry)))
+    end
+
     def render_html(input, theme_json:, entry: nil)
       @native.render_html(input, theme_json, entry || @entry)
     end
@@ -76,6 +80,12 @@ module Semalume
 
     def present_json(input, theme_json:, vocabulary_json:, profile_json: nil, entry: nil)
       @native.present_json(input, theme_json, vocabulary_json, profile_json, entry || @entry)
+    end
+
+    def present(input, theme_json:, vocabulary_json:, profile_json: nil, entry: nil)
+      Presentation.new(JSON.parse(present_json(input, theme_json: theme_json,
+                                               vocabulary_json: vocabulary_json,
+                                               profile_json: profile_json, entry: entry)))
     end
 
     def render_latex(input, theme_json:, vocabulary_json:, profile_json: nil, entry: nil)
@@ -95,21 +105,21 @@ module Semalume
     end
 
     def semantic_tokens(input, encoding: "utf-16", entry: nil)
-      JSON.parse(@native.semantic_tokens_json(input, encoding, entry || @entry))
+      SemanticTokens.new(JSON.parse(@native.semantic_tokens_json(input, encoding, entry || @entry)))
     end
 
     def editor_tokens(input, encoding: "utf-16", entry: nil)
-      JSON.parse(@native.editor_tokens_json(input, encoding, entry || @entry))
+      EditorTokens.new(JSON.parse(@native.editor_tokens_json(input, encoding, entry || @entry)))
     end
 
     def format(input, model_json: nil, mode: "full", start: nil, range_end: nil,
                offset: nil, typed: nil, entry: nil)
-      JSON.parse(@native.format_json(input, model_json, mode, start, range_end, offset, typed,
-                                     entry || @entry))
+      FormatResult.new(JSON.parse(@native.format_json(input, model_json, mode, start, range_end,
+                                                      offset, typed, entry || @entry)))
     end
 
     def cst(input, entry: nil)
-      JSON.parse(@native.cst_json(input, entry || @entry))
+      Cst.new(JSON.parse(@native.cst_json(input, entry || @entry)))
     end
 
     def self.render_css(theme_json:, vocabulary_json:, profile_json: nil)
