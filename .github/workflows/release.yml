@@ -280,8 +280,12 @@ jobs:
       - smoke-windows
       - smoke-windows-arm
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      id-token: write
     env:
       VERSION: ${{ inputs.version }}
+      RUBYGEMS_API_KEY: ${{ secrets.RUBYGEMS_API_KEY }}
     steps:
       - uses: actions/checkout@v4
 
@@ -309,9 +313,17 @@ jobs:
       - name: List built gems
         run: ls -la pkg/
 
+      - name: Configure RubyGems credentials (Trusted Publishing)
+        if: env.RUBYGEMS_API_KEY == ''
+        uses: rubygems/configure-rubygems-credentials@main
+
+      - name: Configure RubyGems credentials (API key)
+        if: env.RUBYGEMS_API_KEY != ''
+        uses: rubygems/configure-rubygems-credentials@main
+        with:
+          api-token: ${{ env.RUBYGEMS_API_KEY }}
+
       - name: Publish gems
-        env:
-          GEM_HOST_API_KEY: ${{ secrets.RUBYGEMS_API_KEY }}
         run: |
           set +e
           final_exit=0
