@@ -2,6 +2,7 @@ ext/semalume_native/target/
 target/
 pkg/
 lib/semalume_native.bundle
+lib/semalume/semalume_native.*
 lib/semalume/*/semalume_native.*
 *.gem
 .DS_Store
