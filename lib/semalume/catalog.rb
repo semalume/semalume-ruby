@@ -234,6 +234,33 @@ module Semalume
       runtime(name_or_id).semantic_stream_json(input, entry: entry)
     end
 
+    def semantic_stream(name_or_id, input, entry: nil)
+      runtime(name_or_id).semantic_stream(input, entry: entry)
+    end
+
+    def semantic_tokens(name_or_id, input, encoding: "utf-16", entry: nil)
+      runtime(name_or_id).semantic_tokens(input, encoding: encoding, entry: entry)
+    end
+
+    def editor_tokens(name_or_id, input, encoding: "utf-16", entry: nil)
+      runtime(name_or_id).editor_tokens(input, encoding: encoding, entry: entry)
+    end
+
+    def cst(name_or_id, input, entry: nil)
+      runtime(name_or_id).cst(input, entry: entry)
+    end
+
+    def format(name_or_id, input, model: nil, **options)
+      model_json = if model.nil?
+                     nil
+                   elsif model.is_a?(String) && File.file?(model)
+                     File.read(model)
+                   else
+                     formatting_json(model)
+                   end
+      runtime(name_or_id).format(input, model_json: model_json, **options)
+    end
+
     def theme_path(name_or_path)
       key = name_or_path.to_s
       return key if File.file?(key)

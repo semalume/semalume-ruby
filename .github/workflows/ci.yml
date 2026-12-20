@@ -61,3 +61,7 @@ jobs:
       - name: Language validator specs
         working-directory: semalume-ruby
         run: ruby spec/semalume_language_validator_spec.rb
+
+      - name: Typed result specs
+        working-directory: semalume-ruby
+        run: ruby spec/semalume_results_spec.rb
