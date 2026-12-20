@@ -181,6 +181,21 @@ Dir.mktmpdir do |dir|
     raise "expected artifact valid, got #{out.string.inspect}" unless out.string.include?("artifact valid")
   end
 
+  spec("CLI validate --languages-dir validates every language directory in one process") do
+    batch_root = File.join(dir, "batch")
+    FileUtils.mkdir_p(batch_root)
+    _batch_dir, batch_build = LanguageSpecSupport.build_language(batch_root, vocabulary)
+    out = StringIO.new
+    err = StringIO.new
+    code = Semalume::CLI.run(
+      ["validate", "--languages-dir", File.join(batch_root, "languages"),
+       "--vocabulary", vocabulary, "--build-dir", batch_build],
+      stdout: out, stderr: err
+    )
+    raise "expected 0, got #{code}: #{err.string}" unless code.zero?
+    raise "expected languages valid: 1/1, got #{out.string.inspect}" unless out.string.include?("languages valid: 1/1")
+  end
+
   spec("SemanticLintValidator validates a compiled lint package and rejects bad rules") do
     rules = [
       {

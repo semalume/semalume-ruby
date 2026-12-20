@@ -25,13 +25,57 @@ module Semalume
       end
     end
 
+    # Streams the canonical JSON directly into a buffer instead of building a
+    # deep canonicalized copy of the object first.
     def generate(object)
-      JSON.generate(canonicalize(object))
+      out = +""
+      write_value(object, out)
+      out
+    end
+
+    def write_value(object, out)
+      case object
+      when Hash
+        keys = object.keys.map(&:to_s).uniq.sort
+        out << "{"
+        keys.each_with_index do |key, index|
+          out << "," if index.positive?
+          out << JSON.generate(key)
+          out << ":"
+          value = object.key?(key) ? object[key] : object[key.to_sym]
+          write_value(value, out)
+        end
+        out << "}"
+      when Array
+        out << "["
+        object.each_with_index do |value, index|
+          out << "," if index.positive?
+          write_value(value, out)
+        end
+        out << "]"
+      else
+        out << JSON.generate(object)
+      end
+      out
     end
 
     def checksum(envelope, excluded: ["checksum"])
-      payload = envelope.reject { |key, _value| excluded.include?(key.to_s) }
-      "sha256:#{Digest::SHA256.hexdigest(generate(payload))}"
+      out = +""
+      if envelope.is_a?(Hash)
+        keys = envelope.keys.map(&:to_s).uniq.reject { |key| excluded.include?(key) }.sort
+        out << "{"
+        keys.each_with_index do |key, index|
+          out << "," if index.positive?
+          out << JSON.generate(key)
+          out << ":"
+          value = envelope.key?(key) ? envelope[key] : envelope[key.to_sym]
+          write_value(value, out)
+        end
+        out << "}"
+      else
+        write_value(envelope, out)
+      end
+      "sha256:#{Digest::SHA256.hexdigest(out)}"
     end
 
     def with_checksum(envelope, excluded: ["checksum"])

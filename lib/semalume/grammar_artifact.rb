@@ -44,10 +44,26 @@ module Semalume
     end
 
     def capture_names(entry_name)
+      @capture_cache ||= {}
+      cached = @capture_cache[entry_name]
+      return cached if cached
+
       atoms = entry(entry_name).fetch("grammar").fetch("atoms")
-      names = []
-      collect_named(atoms, names)
-      names.uniq.sort
+      names = {}
+      stack = [atoms]
+      until stack.empty?
+        node = stack.pop
+        case node
+        when Hash
+          if node.key?("Named") && node["Named"].is_a?(Hash) && node["Named"]["name"]
+            names[node["Named"]["name"].to_s] = true
+          end
+          node.each_value { |value| stack << value if value.is_a?(Hash) || value.is_a?(Array) }
+        when Array
+          node.each { |value| stack << value if value.is_a?(Hash) || value.is_a?(Array) }
+        end
+      end
+      @capture_cache[entry_name] = names.keys.sort
     end
 
     def rule_names
@@ -74,20 +90,6 @@ module Semalume
       return true if computed == declared
 
       raise Error, "grammar artifact source_hash does not match its embedded source"
-    end
-
-    private
-
-    def collect_named(node, out)
-      case node
-      when Hash
-        if node.key?("Named") && node["Named"].is_a?(Hash) && node["Named"]["name"]
-          out << node["Named"]["name"].to_s
-        end
-        node.each_value { |value| collect_named(value, out) }
-      when Array
-        node.each { |value| collect_named(value, out) }
-      end
     end
   end
 end

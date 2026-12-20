@@ -17,11 +17,13 @@ module Semalume
       end
     end
 
-    def initialize(artifact_path, vocabulary_path: nil, source_dir: nil, grammar_override: nil)
+    def initialize(artifact_path, vocabulary_path: nil, source_dir: nil, grammar_override: nil,
+                   grammar_artifact: nil)
       @artifact_path = File.expand_path(artifact_path)
       @vocabulary_path = vocabulary_path && File.expand_path(vocabulary_path)
       @source_dir = source_dir && File.expand_path(source_dir)
       @grammar_override = grammar_override && File.expand_path(grammar_override)
+      @grammar_artifact = grammar_artifact
     end
 
     def validate
@@ -77,17 +79,19 @@ module Semalume
       end
 
       grammar_ref = envelope["grammar"] || {}
-      grammar_path = if @grammar_override
-                       @grammar_override
-                     else
-                       resolve_grammar_path(grammar_ref["file"].to_s, base_dir)
-                     end
       begin
-        grammar = if grammar_path.end_with?(".parg")
-                    PargSource.compile(grammar_path)
-                  else
-                    GrammarArtifact.new(grammar_path)
-                  end
+        grammar = @grammar_artifact || begin
+          grammar_path = if @grammar_override
+                           @grammar_override
+                         else
+                           resolve_grammar_path(grammar_ref["file"].to_s, base_dir)
+                         end
+          if grammar_path.end_with?(".parg")
+            PargSource.compile(grammar_path)
+          else
+            GrammarArtifact.new(grammar_path)
+          end
+        end
         grammar.verify_source!
         diagnostics << error("grammar-checksum-mismatch",
                              "artifact pairs with grammar checksum #{grammar_ref["checksum"].inspect}, actual #{grammar.checksum.inspect}") unless grammar_ref["checksum"] == grammar.checksum
