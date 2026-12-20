@@ -87,17 +87,19 @@ spec("Cst exposes nodes, root, children and text slices") do
     "complete" => true,
     "root" => 0,
     "nodes" => [
-      { "id" => 0, "kind" => "document", "start" => 0, "end" => 5, "children" => [1, 2],
+      { "id" => 101, "kind" => "document", "start" => 0, "end" => 5, "children" => [1, 2],
         "recovery" => false, "trivia" => false },
-      { "id" => 1, "kind" => "token", "start" => 0, "end" => 3, "role" => "text",
+      { "id" => 102, "kind" => "token", "start" => 0, "end" => 3, "role" => "text",
         "children" => [], "recovery" => false, "trivia" => false },
-      { "id" => 2, "kind" => "trivia", "start" => 3, "end" => 5, "children" => [],
+      { "id" => 103, "kind" => "trivia", "start" => 3, "end" => 5, "children" => [],
         "recovery" => false, "trivia" => true },
     ],
   }
   tree = Semalume::Cst.new(payload)
   raise "complete" unless tree.complete? && tree.root_node.kind == "document"
-  raise "children" unless tree.children_of(tree.root).map(&:id) == [1, 2]
+  raise "root index" unless tree.root_node.id == 101
+  raise "node_by_id" unless tree.node_by_id(102).kind == "token"
+  raise "children" unless tree.children_of(tree.root).map(&:id) == [102, 103]
   leaf = tree.node(1)
   raise "leaf" unless leaf.leaf? && !leaf.recovery? && leaf.range == (0...3)
   raise "trivia" unless tree.node(2).trivia?

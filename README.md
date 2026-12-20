@@ -44,8 +44,8 @@ Runtime results are typed objects (no hash key access): `Semalume::SemanticStrea
 → `StreamDiagnostic`, `id`), `Semalume::SemanticTokens` / `Semalume::EditorTokens`
 (`encoding`, `legend` → `TokenLegend` with `type_name`/`modifier_names`, `result_id`,
 `data`), `Semalume::FormatResult` (`edits` → `FormatEdit`, `formatted`, `changed?`),
-`Semalume::Cst` (`root`/`root_node`, `nodes` → `CstNode` with `leaf?`/`recovery?`/
-`trivia?`/`range`, `node(id)`, `children_of`, `text(input, node)`, `complete?`), and
+`Semalume::Cst` (`root`/`root_node` index and node, `nodes` → `CstNode` with `leaf?`/`recovery?`/
+`trivia?`/`range`, `node(index)`, `node_by_id(id)`, `children_of`, `text(input, node)`, `complete?`), and
 `Semalume::Presentation` (`theme` → `ThemeRef`, `profile`, `media`, `spans` →
 `PresentationSpan` with `style` → `PresentationStyle`). The raw `*_json` methods
 remain available for callers that need the canonical JSON payload.

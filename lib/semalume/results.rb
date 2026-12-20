@@ -237,26 +237,34 @@ module Semalume
       @complete
     end
 
+    # The root node index (CST root/children are indices into nodes).
     def root_node
-      @by_id[root]
+      @nodes[root]
     end
 
-    def node(id)
+    def node(index_or_node)
+      return index_or_node if index_or_node.is_a?(CstNode)
+
+      @nodes[index_or_node]
+    end
+
+    # Looks up a node by its stable content-addressed id.
+    def node_by_id(id)
       @by_id[id]
     end
 
-    def children_of(node_or_id)
-      parent = node_or_id.is_a?(CstNode) ? node_or_id : node(node_or_id)
+    def children_of(node_or_index)
+      parent = node(node_or_index)
       return [] unless parent
 
-      parent.children.filter_map { |id| @by_id[id] }
+      parent.children.filter_map { |index| @nodes[index] }
     end
 
-    def text(input, node_or_id)
-      node = node_or_id.is_a?(CstNode) ? node_or_id : node(node_or_id)
-      return "" unless node
+    def text(input, node_or_index)
+      target = node(node_or_index)
+      return "" unless target
 
-      input.byteslice(node.start_offset, node.length).to_s
+      input.byteslice(target.start_offset, target.length).to_s
     end
   end
 
