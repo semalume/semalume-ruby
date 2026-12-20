@@ -13,9 +13,6 @@ rescue LoadError
 end
 
 module Semalume
-  Token = Struct.new(:offset, :length, :line, :column, :role, :modifiers, :language,
-                     keyword_init: true)
-
   class TokenStream
     attr_reader :language, :entry, :tokens, :diagnostics, :canonical_json
 

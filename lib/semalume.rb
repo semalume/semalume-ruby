@@ -18,7 +18,7 @@ module Semalume
   autoload :SemanticLintValidator, "semalume/semantic_lint_validator"
   autoload :Runtime, "semalume/runtime"
   autoload :TokenStream, "semalume/runtime"
-  autoload :Token, "semalume/runtime"
+  autoload :Token, "semalume/token"
   autoload :SourceIdentity, "semalume/results"
   autoload :Provenance, "semalume/results"
   autoload :StreamDiagnostic, "semalume/results"
