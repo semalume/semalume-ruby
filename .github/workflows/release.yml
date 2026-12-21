@@ -285,7 +285,6 @@ jobs:
       id-token: write
     env:
       VERSION: ${{ inputs.version }}
-      RUBYGEMS_API_KEY: ${{ secrets.RUBYGEMS_API_KEY }}
     steps:
       - uses: actions/checkout@v4
 
@@ -314,14 +313,7 @@ jobs:
         run: ls -la pkg/
 
       - name: Configure RubyGems credentials (Trusted Publishing)
-        if: env.RUBYGEMS_API_KEY == ''
         uses: rubygems/configure-rubygems-credentials@main
-
-      - name: Configure RubyGems credentials (API key)
-        if: env.RUBYGEMS_API_KEY != ''
-        uses: rubygems/configure-rubygems-credentials@main
-        with:
-          api-token: ${{ env.RUBYGEMS_API_KEY }}
 
       - name: Publish gems
         run: |
