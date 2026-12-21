@@ -11,6 +11,10 @@ use semalume::semtokens;
 use semalume::{cst, serialize, AppearanceProfile, Lexicon, PositionEncoding, ThemeArtifact, Vocabulary};
 use serde_json::Value;
 
+extern "C" {
+    fn rb_ext_ractor_safe(flag: bool);
+}
+
 fn runtime_error(ruby: &Ruby, message: impl Into<String>) -> Error {
     Error::new(ruby.exception_runtime_error(), message.into())
 }
@@ -508,6 +512,11 @@ fn render_ansi(
 
 #[magnus::init]
 fn init(ruby: &Ruby) -> Result<(), Error> {
+    // Ruby rejects calls into an extension from a non-main Ractor unless the
+    // extension declares itself Ractor-safe. The engine keeps no process-global
+    // mutable state (ParseCache is a per-instance Mutex; Lexicon and
+    // NativeRuntime are per-instance), so the declaration is sound.
+    unsafe { rb_ext_ractor_safe(true) };
     let module = ruby.define_module("SemalumeNative")?;
     let class = module.define_class("Runtime", ruby.class_object())?;
     class.define_singleton_method("new", function!(NativeRuntime::new, 4))?;

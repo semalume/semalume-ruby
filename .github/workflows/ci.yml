@@ -65,3 +65,23 @@ jobs:
       - name: Typed result specs
         working-directory: semalume-ruby
         run: ruby spec/semalume_results_spec.rb
+
+  ractor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install build gems
+        run: gem install --no-document rb_sys rake rake-compiler
+
+      - name: Build native extension
+        run: rake compile
+
+      - name: Ractor safety specs
+        run: ruby -Ilib spec/semalume_ractor_spec.rb
