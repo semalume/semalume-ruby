@@ -68,8 +68,12 @@ jobs:
 
   ractor:
     runs-on: ubuntu-latest
+    env:
+      WORKSPACE: ${{ github.workspace }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: semalume-ruby
 
       - uses: ruby/setup-ruby@v1
         with:
@@ -77,11 +81,16 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Checkout grammars sibling
+        run: git clone --depth 1 https://github.com/semalume/grammars.git "$WORKSPACE/grammars"
+
       - name: Install build gems
-        run: gem install --no-document rb_sys rake rake-compiler
+        run: gem install --no-document rb_sys rake rake-compiler parsanol
 
       - name: Build native extension
+        working-directory: semalume-ruby
         run: rake compile
 
       - name: Ractor safety specs
+        working-directory: semalume-ruby
         run: ruby -Ilib spec/semalume_ractor_spec.rb
