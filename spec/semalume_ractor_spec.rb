@@ -614,21 +614,42 @@ module SemalumeRactorSpec
 
   def evaluate_jobs(jobs)
     jobs = jobs.map { |job, args| [job, Ractor.make_shareable(args)] }
+    # CRuby 3.4 has a parallel-Ractor heap-use-after-free in VM call-info
+    # lookup under GC pressure (Ruby bugs #22075, #20934); run the workloads
+    # one Ractor at a time there while still exercising every Ractor job.
+    concurrent = Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.1")
     if defined?(Ractor::Port)
-      ports = Array.new(jobs.length) { Ractor::Port.new }
-      jobs.zip(ports).each do |(job, args), port|
-        Ractor.new(job, args, port) do |job_name, job_args, output|
-          output.send(SemalumeRactorSpec.guarded_job(job_name, job_args))
+      if concurrent
+        ports = Array.new(jobs.length) { Ractor::Port.new }
+        jobs.zip(ports).each do |(job, args), port|
+          Ractor.new(job, args, port) do |job_name, job_args, output|
+            output.send(Ractor.make_shareable(SemalumeRactorSpec.guarded_job(job_name, job_args)))
+          end
+        end
+        ports.map(&:receive)
+      else
+        jobs.map do |job, args|
+          port = Ractor::Port.new
+          Ractor.new(job, args, port) do |job_name, job_args, output|
+            output.send(Ractor.make_shareable(SemalumeRactorSpec.guarded_job(job_name, job_args)))
+          end
+          port.receive
         end
       end
-      ports.map(&:receive)
-    else
+    elsif concurrent
       workers = jobs.map do |job, args|
         Ractor.new(job, args) do |job_name, job_args|
-          SemalumeRactorSpec.guarded_job(job_name, job_args)
+          Ractor.make_shareable(SemalumeRactorSpec.guarded_job(job_name, job_args))
         end
       end
       workers.map(&:take)
+    else
+      jobs.map do |job, args|
+        worker = Ractor.new(job, args) do |job_name, job_args|
+          Ractor.make_shareable(SemalumeRactorSpec.guarded_job(job_name, job_args))
+        end
+        worker.take
+      end
     end
   end
 end
