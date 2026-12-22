@@ -98,7 +98,8 @@ jobs:
         id: cross-gem
         with:
           platform: ${{ matrix.ruby-platform }}
-          ruby-versions: "3.3,3.4,4.0,4.1"
+          # 4.1 awaits rake-compiler-dock cross-ruby support (issue #47).
+          ruby-versions: "3.3,3.4,4.0"
 
       - name: Assert the native extension and data ride the gem
         run: ruby .github/scripts/assert_bundled_engine.rb ${{ steps.cross-gem.outputs.gem-path }}
