@@ -618,14 +618,14 @@ module SemalumeRactorSpec
       ports = Array.new(jobs.length) { Ractor::Port.new }
       jobs.zip(ports).each do |(job, args), port|
         Ractor.new(job, args, port) do |job_name, job_args, output|
-          output.send(SemalumeRactorSpec.guarded_job(job_name, job_args))
+          output.send(Ractor.make_shareable(SemalumeRactorSpec.guarded_job(job_name, job_args)))
         end
       end
       ports.map(&:receive)
     else
       workers = jobs.map do |job, args|
         Ractor.new(job, args) do |job_name, job_args|
-          SemalumeRactorSpec.guarded_job(job_name, job_args)
+          Ractor.make_shareable(SemalumeRactorSpec.guarded_job(job_name, job_args))
         end
       end
       workers.map(&:take)
