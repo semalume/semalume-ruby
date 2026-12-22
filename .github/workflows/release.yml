@@ -176,9 +176,6 @@ jobs:
 
       - name: Install and test gem
         run: |
-          if ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.1") ? 0 : 1)'; then
-            gem install --no-document --force parsanol
-          fi
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
@@ -206,9 +203,6 @@ jobs:
 
       - name: Install and test gem
         run: |
-          if ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.1") ? 0 : 1)'; then
-            gem install --no-document --force parsanol
-          fi
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
