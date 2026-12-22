@@ -94,12 +94,21 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: ruby -e 'path = "lib/semalume/version.rb"; File.write(path, File.read(path).sub(/VERSION = "[^"]*"/, "VERSION = \"#{ENV["VERSION"]}\""))'
 
+      # Ruby 4.1 platform gems: rb_sys 0.9.130 pins rake-compiler-dock 1.12.0,
+      # whose cross-rubies map and image have no Ruby 4.1. The rc2 dock image
+      # is published in the rbsys/* repositories as
+      # `docker-rake-compiler-dock-1.13` and carries 4.1.0. Pass its ruby set
+      # via RUBY_CC_VERSION, which rb-sys-dock reads directly when
+      # --ruby-versions is omitted (the --ruby-versions resolver would read
+      # the pinned 1.12.0 map and reject 4.1), and select the image with tag.
+      # Drop this when a stable rb_sys ships a 4.1-capable dock.
       - uses: oxidize-rb/actions/cross-gem@v1.5.0
+        env:
+          RUBY_CC_VERSION: "4.1.0:4.0.7:3.4.11:3.3.12"
         id: cross-gem
         with:
           platform: ${{ matrix.ruby-platform }}
-          # 4.1 awaits rake-compiler-dock cross-ruby support (issue #47).
-          ruby-versions: "3.3,3.4,4.0"
+          tag: "docker-rake-compiler-dock-1.13"
 
       - name: Assert the native extension and data ride the gem
         run: ruby .github/scripts/assert_bundled_engine.rb ${{ steps.cross-gem.outputs.gem-path }}
@@ -167,9 +176,6 @@ jobs:
 
       - name: Install and test gem
         run: |
-          if ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.1") ? 0 : 1)'; then
-            gem install --no-document --force parsanol
-          fi
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
@@ -197,9 +203,6 @@ jobs:
 
       - name: Install and test gem
         run: |
-          if ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.1") ? 0 : 1)'; then
-            gem install --no-document --force parsanol
-          fi
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
