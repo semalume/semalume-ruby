@@ -241,9 +241,10 @@ header fix and the arm-linux lld fix, and enables rb-sys's `stable-api-compiled-
 feature for preview Ruby headers.
 
 The native extension and Ruby model stack (`Runtime`, `PargSource`/`Compiler`, `ModelDSL`,
-`Builder`, validators, `Catalog`, data layer, CLI helpers) are Ractor-safe: caches are
-Ractor-local, shareable constants are deeply frozen, and Parsanol compile registries are made
-shareable at load time. Run the Ractor specs with:
+`Builder`, validators, `Catalog`, data layer) are Ractor-safe: caches are Ractor-local,
+shareable constants are deeply frozen, and Parsanol compile registries are made shareable at
+load time. The `semalume` CLI uses Ruby's OptionParser and is intended for the main Ractor.
+Run the Ractor specs with:
 
 ```sh
 ruby -Ilib spec/semalume_ractor_spec.rb
