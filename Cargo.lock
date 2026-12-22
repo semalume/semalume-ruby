@@ -539,6 +539,7 @@ name = "semalume_native"
 version = "0.1.0"
 dependencies = [
  "magnus",
+ "rb-sys",
  "semalume",
  "serde_json",
 ]
