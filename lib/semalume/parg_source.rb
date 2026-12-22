@@ -96,6 +96,32 @@ module Semalume
           end
         end
 
+        # The native envelope self-test uses process-global FFI/Rust handle
+        # caches in some Parsanol builds. In worker Ractors replay the baked
+        # tests through the pure-Ruby artifact lane instead; the failure list
+        # is identical and Ractor-local.
+        if Parsanol::PARG.const_defined?(:Compiler) &&
+           Parsanol::PARG::Compiler.respond_to?(:self_test)
+          compiler_singleton = Parsanol::PARG::Compiler.singleton_class
+          unless compiler_singleton.method_defined?(:semalume_self_test_with_cache)
+            compiler_singleton.class_eval do
+              alias_method :semalume_self_test_with_cache, :self_test
+              def self_test(envelope, tables_dir: nil)
+                if Ractor.current.equal?(Ractor.main)
+                  return semalume_self_test_with_cache(envelope, tables_dir: tables_dir)
+                end
+
+                tests = envelope["tests"].to_a
+                return [] if tests.empty?
+
+                artifact = Parsanol::PARG::Artifact.from_json(JSON.generate(envelope),
+                                                              tables_dir: tables_dir)
+                artifact.run_test_list(tests, mode: :ruby)
+              end
+            end
+          end
+        end
+
         # Resolve native availability in the loading Ractor; Parsanol records
         # it in class state that worker Ractors can then read.
         Parsanol::Native.available? if Parsanol.const_defined?(:Native)

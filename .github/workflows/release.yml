@@ -39,7 +39,7 @@ jobs:
           supported-ruby-platforms: |
             exclude: [x64-mingw32]
           stable-ruby-versions: |
-            only: [3.3, 3.4, 4.0]
+            only: [3.3, 3.4, 4.0, 4.1]
 
   data:
     name: Build compiled data
@@ -98,7 +98,7 @@ jobs:
         id: cross-gem
         with:
           platform: ${{ matrix.ruby-platform }}
-          ruby-versions: "3.3,3.4,4.0"
+          ruby-versions: "3.3,3.4,4.0,4.1"
 
       - name: Assert the native extension and data ride the gem
         run: ruby .github/scripts/assert_bundled_engine.rb ${{ steps.cross-gem.outputs.gem-path }}
@@ -146,12 +146,18 @@ jobs:
     name: Smoke test Linux x86_64
     needs: build
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby-version: ["3.4", "4.1"]
+    # 4.1 is experimental until GA (fleet: metanorma/metanorma#1928).
+    continue-on-error: ${{ matrix.ruby-version == '4.1' }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.4"
+          ruby-version: ${{ matrix.ruby-version }}
 
       - uses: actions/download-artifact@v4
         with:
@@ -160,6 +166,9 @@ jobs:
 
       - name: Install and test gem
         run: |
+          if ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.1") ? 0 : 1)'; then
+            gem install --no-document --force parsanol
+          fi
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
@@ -167,12 +176,18 @@ jobs:
     name: Smoke test Linux ARM64
     needs: build
     runs-on: ubuntu-22.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby-version: ["3.4", "4.1"]
+    # 4.1 is experimental until GA (fleet: metanorma/metanorma#1928).
+    continue-on-error: ${{ matrix.ruby-version == '4.1' }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.4"
+          ruby-version: ${{ matrix.ruby-version }}
 
       - uses: actions/download-artifact@v4
         with:
@@ -181,6 +196,9 @@ jobs:
 
       - name: Install and test gem
         run: |
+          if ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.1") ? 0 : 1)'; then
+            gem install --no-document --force parsanol
+          fi
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
