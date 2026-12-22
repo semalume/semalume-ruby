@@ -7,7 +7,7 @@
 
 require "rubygems/package"
 
-RUBY_VERSIONS = %w[3.3 3.4 4.0].freeze
+RUBY_VERSIONS = %w[3.3 3.4 4.0 4.1].freeze
 ENGINELESS = %w[ruby x64-mingw32].freeze
 # Windows ARM64 has no Ruby 3.3 build in the cross-gem image: rake-compiler
 # builds the extension for 3.4 and 4.0 alone.
