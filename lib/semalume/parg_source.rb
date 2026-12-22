@@ -17,21 +17,17 @@ module Semalume
 
     attr_reader :path, :envelope
 
-    @cache = {}
-
     class << self
       # parsanol-ruby#655 rejects duplicate capture names inside one sequence;
       # Semalume token grammars intentionally reuse a capture name for
       # repeated token leaves (for example the opening and closing quote of a
       # string literal), which predates that lint and works at runtime.
-      # Suppress the new lint for this process so existing sources keep
-      # compiling and their artifacts stay byte-identical.
+      # Suppress the new lint at load time so existing sources keep compiling
+      # and their artifacts stay byte-identical.
       def apply_parsanol_compat!
-        return if @parsanol_compat_applied
-
-        @parsanol_compat_applied = true
-        if defined?(Parsanol::PARG::Lints::DuplicateCaptures)
-          Parsanol::PARG::Lints::DuplicateCaptures.class_eval do
+        lints = Parsanol::PARG::Lints if Parsanol::PARG.const_defined?(:Lints)
+        if lints && lints.const_defined?(:DuplicateCaptures)
+          lints::DuplicateCaptures.class_eval do
             def errors(_document, _compiler)
               []
             end
@@ -41,18 +37,83 @@ module Semalume
             end
           end
         end
-        return unless defined?(Parsanol::PARG::StateSchema)
-
-        # parsanol-ruby#661 requires state slots to be declared in the grammar
-        # header and adds an explicit `expr: null` member on StateSet atoms.
-        # Existing Semalume lexers predate the header requirement and their
-        # published artifacts pin the pre-1.8.17.1 atom encoding.
-        Parsanol::PARG::StateSchema.class_eval do
-          def validate!
-            true
+        if Parsanol::PARG.const_defined?(:StateSchema)
+          # parsanol-ruby#661 requires state slots to be declared in the grammar
+          # header and adds an explicit `expr: null` member on StateSet atoms.
+          # Existing Semalume lexers predate the header requirement and their
+          # published artifacts pin the pre-1.8.17.1 atom encoding.
+          Parsanol::PARG::StateSchema.class_eval do
+            def validate!
+              true
+            end
           end
         end
+
+        # Parsanol stores compile-time registries in class/module instance
+        # variables. Ractors cannot read unshareable values there, so make
+        # every registry entry deeply frozen and drop the one strategy-local
+        # memo table.
+        if lints && lints.const_defined?(:Alternatives)
+          lints::Alternatives.class_eval do
+            private
+
+            def checked(document, compiler)
+              results = []
+              document.rules.each do |name, node|
+                next unless node.kind == :alt
+
+                results.concat(check_alternatives(name, node, document, compiler))
+              end
+              results
+            end
+          end
+        end
+        if lints && lints.respond_to?(:strategies)
+          strategies = lints.strategies
+          strategies.each_value { |strategy| deep_freeze(strategy) }
+          deep_freeze(strategies)
+        end
+        if Parsanol::PARG.const_defined?(:Compiler) &&
+           Parsanol::PARG::Compiler.const_defined?(:BUILTIN_CLASSES)
+          deep_freeze(Parsanol::PARG::Compiler::BUILTIN_CLASSES)
+        end
+
+        # The pure-Ruby VM caches compiled programs in module instance
+        # variables, which non-main Ractors cannot access. Skip the VM there
+        # and let atoms fall back to the interpreter (the semantics oracle).
+        if Parsanol.const_defined?(:Atoms) && Parsanol.const_defined?(:VM)
+          Parsanol::Atoms # load atoms before VM to avoid Parsanol's circular require
+          vm = Parsanol::VM
+          unless vm.singleton_class.method_defined?(:semalume_program_for_with_cache)
+            vm.singleton_class.class_eval do
+              alias_method :semalume_program_for_with_cache, :program_for
+              def program_for(atom)
+                return nil unless Ractor.current.equal?(Ractor.main)
+
+                semalume_program_for_with_cache(atom)
+              end
+            end
+          end
+        end
+
+        # Resolve native availability in the loading Ractor; Parsanol records
+        # it in class state that worker Ractors can then read.
+        Parsanol::Native.available? if Parsanol.const_defined?(:Native)
       end
+
+      def deep_freeze(node)
+        case node
+        when Hash
+          node.each do |key, value|
+            deep_freeze(key)
+            deep_freeze(value)
+          end
+        when Array
+          node.each { |value| deep_freeze(value) }
+        end
+        node.freeze
+      end
+      private :deep_freeze
 
       def strip_null_expr!(node)
         case node
@@ -70,24 +131,23 @@ module Semalume
         raise Error, "grammar source not found: #{expanded}" unless File.file?(expanded)
 
         stamp = [File.mtime(expanded), File.size(expanded)]
-        cached = @cache[expanded]
+        cache = Thread.current[:semalume_parg_source_cache] ||= {}
+        cached = cache[expanded]
         return cached[1] if cached && cached[0] == stamp
 
         compiled = new(expanded)
-        @cache[expanded] = [stamp, compiled]
+        cache[expanded] = [stamp, compiled]
         compiled
       end
     end
 
     def initialize(path)
       @path = path
-      require "parsanol"
       source = File.read(path, encoding: "UTF-8")
       begin
         document = Parsanol::PARG::Parser.new(source).parse
         Parsanol::PARG::Imports.merge!(document, [File.dirname(path)])
         tables_dir = default_tables_dir(path)
-        self.class.apply_parsanol_compat!
         result = Parsanol::PARG::Compiler.compile(document, tables_dir: tables_dir,
                                                   metadata: :strip)
         @envelope = result.envelope
@@ -214,3 +274,6 @@ module Semalume
     end
   end
 end
+
+require "parsanol"
+Semalume::PargSource.apply_parsanol_compat!
