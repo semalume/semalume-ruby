@@ -230,6 +230,30 @@ bundle exec rake compile
 sources (`spec.extensions`) for the source gem. The cross-gem workflows assemble the
 per-platform gems under `lib/semalume/<ruby-abi>/semalume_native.<dlext>`.
 
+## Ruby 4.1 and Ractors
+
+Ruby >= 3.3 is supported; CI and release matrices cover 3.3, 3.4, 4.0, and 4.1 (experimental
+until Ruby 4.1 GA). Native gems for Ruby 4.1 are cross-built with
+`oxidize-rb/actions/cross-gem` using the `docker-rake-compiler-dock-1.13` image with
+`RUBY_CC_VERSION` set explicitly (rb_sys 0.9.130 pins rake-compiler-dock 1.12.0, whose image
+has no Ruby 4.1). Cargo pins rb-sys to rev `abec4877` for the Ruby 4.1 `rb_matchext_struct`
+header fix and the arm-linux lld fix, and enables rb-sys's `stable-api-compiled-fallback`
+feature for preview Ruby headers.
+
+The native extension and Ruby model stack (`Runtime`, `PargSource`/`Compiler`, `ModelDSL`,
+`Builder`, validators, `Catalog`, data layer) are Ractor-safe: caches are Ractor-local,
+shareable constants are deeply frozen, and Parsanol compile registries are made shareable at
+load time. The `semalume` CLI uses Ruby's OptionParser and is intended for the main Ractor.
+Run the Ractor specs with:
+
+```sh
+ruby -Ilib spec/semalume_ractor_spec.rb
+```
+
+Each workload runs in its own Ractor. Parallel Ractor execution is exercised on Ruby >= 4.1;
+on Ruby 3.4 the workloads run one Ractor at a time to avoid CRuby's parallel-Ractor VM
+use-after-free (Ruby bugs #22075, #20934).
+
 ## Compiler API
 
 The compiler side exposes `Semalume::Parser`, `Semalume::Compiler`, `Semalume::PargSource`,

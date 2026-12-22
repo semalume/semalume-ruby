@@ -2,8 +2,8 @@ name: ci
 
 # Compiler and formatting specs are self-contained once the grammars sibling
 # repository is checked out at ../grammars (the specs read ../../grammars/...
-# relative to spec/). Only the parsanol gem is needed; no compiled artifacts
-# or native extension are required.
+# relative to spec/). Only the parsanol gem is needed for those jobs; the
+# ractor job also builds the native extension against Rust.
 #
 # Not run here: spec/semalume_catalog_spec.rb and spec/semalume_data_spec.rb
 # need compiled build/artifacts and (for Catalog) the Magnus native extension
