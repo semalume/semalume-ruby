@@ -43,14 +43,7 @@ jobs:
           ruby-version: ${{ matrix.ruby-version }}
 
       - name: Install parsanol
-        run: |
-          if ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.1") ? 0 : 1)'; then
-            # parsanol 1.8.20.0 caps Ruby at < 4.1.dev (parsanol/parsanol-ruby#681);
-            # the platform gem's pure-Ruby lane passes this suite on 4.1.
-            gem install parsanol --no-document --force
-          else
-            gem install parsanol --no-document
-          fi
+        run: gem install parsanol --no-document
 
       - name: Checkout grammars sibling
         run: git clone --depth 1 https://github.com/semalume/grammars.git "$WORKSPACE/grammars"
@@ -104,15 +97,7 @@ jobs:
         run: git clone --depth 1 https://github.com/semalume/grammars.git "$WORKSPACE/grammars"
 
       - name: Install build gems
-        run: |
-          gem install --no-document rb_sys rake rake-compiler
-          if ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.1") ? 0 : 1)'; then
-            # parsanol 1.8.20.0 caps Ruby at < 4.1.dev (parsanol/parsanol-ruby#681);
-            # the platform gem's pure-Ruby lane passes this suite on 4.1.
-            gem install --no-document --force parsanol
-          else
-            gem install --no-document parsanol
-          fi
+        run: gem install --no-document rb_sys rake rake-compiler parsanol
 
       - name: Build native extension
         working-directory: semalume-ruby

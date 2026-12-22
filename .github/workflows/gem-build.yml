@@ -66,6 +66,11 @@ jobs:
     name: Build native gems
     needs: [ci-data, data]
     runs-on: ubuntu-22.04
+    env:
+      # rake-compiler-dock 1.13.0.rc2 image adds Ruby 4.1.0 cross-ruby; the
+      # released rake-compiler-dock gem still pins the old ruby_cc_version,
+      # so pass the versions explicitly alongside the prerelease image.
+      RUBY_CC_VERSION: "4.1.0:4.0.7:3.4.11:3.3.12"
     strategy:
       fail-fast: false
       matrix:
@@ -86,8 +91,7 @@ jobs:
         id: cross-gem
         with:
           platform: ${{ matrix.ruby-platform }}
-          # 4.1 awaits rake-compiler-dock cross-ruby support (issue #47).
-          ruby-versions: "3.3,3.4,4.0"
+          tag: "1.13.0.rc2"
 
       - name: Assert the native extension and data ride the gem
         run: ruby .github/scripts/assert_bundled_engine.rb ${{ steps.cross-gem.outputs.gem-path }}
@@ -123,9 +127,6 @@ jobs:
 
       - name: Install and test gem
         run: |
-          if ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.1") ? 0 : 1)'; then
-            gem install --no-document --force parsanol
-          fi
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
@@ -154,9 +155,6 @@ jobs:
 
       - name: Install and test gem
         run: |
-          if ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.1") ? 0 : 1)'; then
-            gem install --no-document --force parsanol
-          fi
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
