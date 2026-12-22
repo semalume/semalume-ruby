@@ -97,11 +97,15 @@ jobs:
       # Ruby 4.1 platform gems: rb_sys 0.9.130 pins rake-compiler-dock 1.12.0,
       # whose cross-rubies map and image have no Ruby 4.1. The rc2 dock image
       # is published in the rbsys/* repositories as
-      # `docker-rake-compiler-dock-1.13` and carries 4.1.0. Pass its ruby set
-      # via RUBY_CC_VERSION, which rb-sys-dock reads directly when
-      # --ruby-versions is omitted (the --ruby-versions resolver would read
-      # the pinned 1.12.0 map and reject 4.1), and select the image with tag.
-      # Drop this when a stable rb_sys ships a 4.1-capable dock.
+      # `docker-rake-compiler-dock-1.13` and carries 4.1.0 (preview1). Pass
+      # its ruby set via RUBY_CC_VERSION, which rb-sys-dock reads directly
+      # when --ruby-versions is omitted (the --ruby-versions resolver would
+      # read the pinned 1.12.0 map and reject 4.1), and select the image with
+      # tag. The 4.1 library this builds is replaced in the ruby41 job below
+      # with one built against the current Ruby 4.1 preview, because
+      # preview Rubies bump RUBY_ABI_VERSION and reject a binary built
+      # against an earlier preview. Drop this when a stable rb_sys ships a
+      # 4.1-capable dock.
       - uses: oxidize-rb/actions/cross-gem@v1.5.0
         env:
           RUBY_CC_VERSION: "4.1.0:4.0.7:3.4.11:3.3.12"
@@ -117,6 +121,76 @@ jobs:
         with:
           name: cross-gem-${{ matrix.ruby-platform }}
           path: pkg/*-${{ matrix.ruby-platform }}.gem
+          if-no-files-found: error
+
+  ruby41:
+    name: Build Ruby 4.1 library (${{ matrix.platform }})
+    needs: [data, build]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: x86_64-linux
+            runner: ubuntu-22.04
+          - platform: aarch64-linux
+            runner: ubuntu-22.04-arm
+          - platform: arm64-darwin
+            runner: macos-15
+          - platform: x86_64-darwin
+            runner: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.1.0-preview2"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: semalume-data
+          path: data/
+
+      - name: Set release version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: ruby -e 'path = "lib/semalume/version.rb"; File.write(path, File.read(path).sub(/VERSION = "[^"]*"/, "VERSION = \"#{ENV["VERSION"]}\""))'
+
+      - name: Install build gems
+        run: gem install --no-document rb_sys rake rake-compiler parsanol
+
+      - name: Build native extension
+        run: rake compile
+
+      # The cross-gem image's Ruby 4.1 is 4.1.0-preview1; each 4.1 preview
+      # bumps RUBY_ABI_VERSION and Ruby rejects an extension built against a
+      # different preview ("incompatible ABI version of binary"). Swap the
+      # 4.1 library in the platform gem for the one built here against the
+      # current 4.1 preview.
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-gem-${{ matrix.platform }}
+          path: pkg-cross/
+
+      - name: Add the Ruby 4.1 library to the platform gem
+        run: |
+          native="$(find lib/semalume/4.1 -name 'semalume_native.*' | head -n 1)"
+          test -n "$native"
+          ruby .github/scripts/inject_native.rb \
+            pkg-cross/semalume-*-${{ matrix.platform }}.gem \
+            "$native" \
+            "lib/semalume/4.1/$(basename "$native")" \
+            pkg/
+
+      - name: Assert the native extension and data ride the gem
+        run: ruby .github/scripts/assert_bundled_engine.rb pkg/*-${{ matrix.platform }}.gem
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ruby41-gem-${{ matrix.platform }}
+          path: pkg/*-${{ matrix.platform }}.gem
           if-no-files-found: error
 
   stub-x64-mingw32:
@@ -154,14 +228,12 @@ jobs:
 
   smoke-linux:
     name: Smoke test Linux x86_64
-    needs: build
+    needs: [build, ruby41]
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
         ruby-version: ["3.4", "4.1"]
-    # 4.1 is experimental until GA (fleet: metanorma/metanorma#1928).
-    continue-on-error: ${{ matrix.ruby-version == '4.1' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -171,7 +243,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: cross-gem-x86_64-linux
+          name: ruby41-gem-x86_64-linux
           path: pkg/
 
       - name: Install and test gem
@@ -181,14 +253,12 @@ jobs:
 
   smoke-linux-arm:
     name: Smoke test Linux ARM64
-    needs: build
+    needs: [build, ruby41]
     runs-on: ubuntu-22.04-arm
     strategy:
       fail-fast: false
       matrix:
         ruby-version: ["3.4", "4.1"]
-    # 4.1 is experimental until GA (fleet: metanorma/metanorma#1928).
-    continue-on-error: ${{ matrix.ruby-version == '4.1' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -198,7 +268,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: cross-gem-aarch64-linux
+          name: ruby41-gem-aarch64-linux
           path: pkg/
 
       - name: Install and test gem
@@ -208,18 +278,22 @@ jobs:
 
   smoke-macos-arm:
     name: Smoke test macOS ARM64
-    needs: build
+    needs: [build, ruby41]
     runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby-version: ["3.4", "4.1"]
     steps:
       - uses: actions/checkout@v4
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.4"
+          ruby-version: ${{ matrix.ruby-version }}
 
       - uses: actions/download-artifact@v4
         with:
-          name: cross-gem-arm64-darwin
+          name: ruby41-gem-arm64-darwin
           path: pkg/
 
       - name: Install and test gem
@@ -229,18 +303,22 @@ jobs:
 
   smoke-macos-intel:
     name: Smoke test macOS x86_64
-    needs: build
+    needs: [build, ruby41]
     runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby-version: ["3.4", "4.1"]
     steps:
       - uses: actions/checkout@v4
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.4"
+          ruby-version: ${{ matrix.ruby-version }}
 
       - uses: actions/download-artifact@v4
         with:
-          name: cross-gem-x86_64-darwin
+          name: ruby41-gem-x86_64-darwin
           path: pkg/
 
       - name: Install and test gem
@@ -294,6 +372,7 @@ jobs:
     name: Release
     needs:
       - build
+      - ruby41
       - stub-x64-mingw32
       - smoke-linux
       - smoke-linux-arm
@@ -319,6 +398,15 @@ jobs:
           pattern: cross-gem-*
           merge-multiple: true
           path: pkg/
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ruby41-gem-*
+          merge-multiple: true
+          path: pkg-ruby41/
+
+      - name: Use the Ruby 4.1 platform gems
+        run: cp pkg-ruby41/*.gem pkg/
 
       - uses: actions/download-artifact@v4
         with:
