@@ -1,13 +1,17 @@
 # frozen_string_literal: true
 
-# Ractor safety spec for the semalume_native extension.
+# Ractor safety specs for the semalume_native extension and the Ruby model
+# compiler/builder stack.
 # Runs with `ruby -Ilib spec/semalume_ractor_spec.rb` after building the
 # native extension (e.g. `bundle exec rake compile`).
 #
-# Builds a self-contained grammar/classification/theme fixture so the spec
+# Builds self-contained grammar/classification/theme fixtures so the spec
 # does not depend on a compiled data directory.
 
+require "digest"
+require "fileutils"
 require "json"
+require "stringio"
 require "tmpdir"
 
 $LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
@@ -129,6 +133,38 @@ module SemalumeRactorSpec
     SMLT
   end
 
+  def derived_theme_source(name, base)
+    <<~SMLT
+      semalume_theme "#{name}" {
+        extends "#{base}"
+        name "#{name}"
+        version "1.0.0"
+      }
+    SMLT
+  end
+
+  def formatting_source
+    <<~'SMLF'
+      semalume_formatting "demo" {
+        option indent_width 2
+        option line_width 80
+        option line_ending "lf"
+        option final_newline true
+        option max_blank_lines 1
+        pair "(" ")"
+        separator ","
+        space_after ","
+        no_space_before ","
+        no_space_after "("
+        on_type_trigger "\n"
+      }
+    SMLF
+  end
+
+  def sha256_file(path)
+    "sha256:#{Digest::SHA256.hexdigest(File.binread(path))}"
+  end
+
   def build_fixture(config)
     id = config.fetch(:id)
     vocabulary_path = File.expand_path("../../grammars/vocabulary/semalume-vocabulary.json", __dir__)
@@ -164,45 +200,432 @@ module SemalumeRactorSpec
     end
   end
 
-  def run(grammar_json, classification_json, theme_json, vocabulary_json, input)
+  # ------------------------------------------------------------------
+  # Job payloads (all deterministic, path-free summaries)
+  # ------------------------------------------------------------------
+
+  def runtime_summary(grammar_json, classification_json, theme_json, vocabulary_json, input)
     runtime = Semalume::Runtime.new(grammar_json: grammar_json,
                                     classification_json: classification_json)
+    stream = runtime.tokenize(input)
     format = runtime.format(input)
+    format_range = runtime.format(input, mode: "range", start: 0, range_end: input.bytesize)
+    format_on_type = runtime.format(input, mode: "on-type", offset: input.bytesize, typed: " ")
+    present = runtime.present(input, theme_json: theme_json, vocabulary_json: vocabulary_json)
+    semantic_stream = runtime.semantic_stream(input)
+    semantic_tokens = runtime.semantic_tokens(input)
+    editor_tokens = runtime.editor_tokens(input)
+    cst = runtime.cst(input)
     {
-      roles: runtime.tokenize(input).tokens.map(&:role),
-      present: runtime.present_json(input, theme_json: theme_json,
-                                    vocabulary_json: vocabulary_json),
-      semantic: runtime.semantic_stream_json(input),
-      semantic_tokens: runtime.semantic_tokens(input).data.length,
+      roles: stream.tokens.map(&:role),
+      reconstructs: stream.reconstructs?(input),
+      semantic_stream_json_kind: JSON.parse(runtime.semantic_stream_json(input))["kind"],
+      semantic_stream_kind: semantic_stream.kind,
+      semantic_stream_reconstructs: semantic_stream.reconstructs?(input),
+      semantic_tokens_kind: semantic_tokens.kind,
+      semantic_tokens_encoding: semantic_tokens.encoding,
+      semantic_tokens_data_length: semantic_tokens.data.length,
+      editor_tokens_kind: editor_tokens.kind,
+      editor_tokens_data_length: editor_tokens.data.length,
+      present_kind: present.kind,
+      present_json_kind: JSON.parse(runtime.present_json(input, theme_json: theme_json,
+                                                        vocabulary_json: vocabulary_json))["kind"],
+      present_span_texts: present.spans.map(&:text),
+      present_span_roles: present.spans.map(&:role),
       html: runtime.render_html(input, theme_json: theme_json),
-      css: Semalume::Runtime.render_css(theme_json: theme_json,
-                                        vocabulary_json: vocabulary_json),
-      cst_complete: runtime.cst(input).complete?,
+      css: Semalume::Runtime.render_css(theme_json: theme_json, vocabulary_json: vocabulary_json),
+      ansi: runtime.render_ansi(input, theme_json: theme_json, vocabulary_json: vocabulary_json),
+      latex: runtime.render_latex(input, theme_json: theme_json, vocabulary_json: vocabulary_json),
+      pdf_magic: runtime.render_pdf(input, theme_json: theme_json, vocabulary_json: vocabulary_json)[0, 5],
+      pdf_digest: Digest::SHA256.hexdigest(runtime.render_pdf(input, theme_json: theme_json,
+                                                             vocabulary_json: vocabulary_json)),
+      docx_magic: runtime.render_docx(input, theme_json: theme_json, vocabulary_json: vocabulary_json)[0, 2],
+      docx_digest: Digest::SHA256.hexdigest(runtime.render_docx(input, theme_json: theme_json,
+                                                               vocabulary_json: vocabulary_json)),
+      docx_xml: runtime.render_docx_xml(input, theme_json: theme_json, vocabulary_json: vocabulary_json),
+      cst_complete: cst.complete?,
+      cst_node_count: cst.nodes.length,
       format_kind: format.kind,
-      format_formatted: format.formatted
+      format_formatted: format.formatted,
+      format_range_kind: format_range.kind,
+      format_range_formatted: format_range.formatted,
+      format_on_type_kind: format_on_type.kind,
+      format_on_type_formatted: format_on_type.formatted
     }
   end
 
-  def guarded_run(*args)
-    run(*args)
+  def native_module_summary(grammar_json, classification_json, theme_json, vocabulary_json, input)
+    token = SemalumeNative.tokenize_json(grammar_json, classification_json, nil, nil, input)
+    html = SemalumeNative.render_html(grammar_json, classification_json, nil, nil, input, theme_json)
+    css = SemalumeNative.render_css(theme_json, vocabulary_json, nil)
+    ansi = SemalumeNative.render_ansi(grammar_json, classification_json, nil, nil, input,
+                                      theme_json, vocabulary_json, "truecolor", nil)
+    direct = SemalumeNative::Runtime.new(grammar_json, classification_json, nil, nil)
+    direct_outputs = [
+      direct.tokenize_json(input, nil),
+      direct.semantic_stream_json(input, nil),
+      direct.render_html(input, theme_json, nil),
+      direct.render_ansi(input, theme_json, vocabulary_json, "truecolor", nil, nil),
+      direct.present_json(input, theme_json, vocabulary_json, nil, nil),
+      direct.render_latex(input, theme_json, vocabulary_json, nil, nil),
+      direct.render_pdf(input, theme_json, vocabulary_json, nil, nil),
+      direct.render_docx(input, theme_json, vocabulary_json, nil, nil),
+      direct.render_docx_xml(input, theme_json, vocabulary_json, nil, nil),
+      direct.semantic_tokens_json(input, "utf-16", nil),
+      direct.editor_tokens_json(input, "utf-16", nil),
+      direct.format_json(input, nil, "full", nil, nil, nil, nil, nil),
+      direct.cst_json(input, nil)
+    ]
+    {
+      token: token,
+      html: html,
+      css: css,
+      ansi: ansi,
+      direct_digests: direct_outputs.map { |value| Digest::SHA256.hexdigest(value) }
+    }
+  end
+
+  def compiler_summary(id, grammar_source, semantics_source, vocabulary_path)
+    Dir.mktmpdir do |dir|
+      grammar_path = File.join(dir, "#{id}.parg")
+      File.write(grammar_path, grammar_source)
+      semantics_path = File.join(dir, "#{id}.smls")
+      File.write(semantics_path, semantics_source)
+
+      cached = Semalume::PargSource.compile(grammar_path)
+      again = Semalume::PargSource.compile(grammar_path)
+      direct = Semalume::PargSource.new(grammar_path)
+      result = Semalume::Compiler.compile(semantics_path, vocabulary_path: vocabulary_path)
+      {
+        parg_checksum: cached.checksum,
+        parg_source_hash: cached.source_hash,
+        parg_cache_identity: cached.equal?(again),
+        parg_entries: cached.entries,
+        parg_captures: cached.capture_names("main"),
+        parg_metadata_matches_direct: cached.metadata_json == direct.metadata_json,
+        parg_lint_meta_matches_direct: cached.lint_meta == direct.lint_meta,
+        compiler_ok: result.ok,
+        compiler_artifact: result.artifact,
+        compiler_diagnostics: result.diagnostics.map(&:to_s)
+      }
+    end
+  end
+
+  def vocabulary_summary(vocabulary_path)
+    first = Semalume::Vocabulary.load(vocabulary_path)
+    second = Semalume::Vocabulary.load(vocabulary_path)
+    {
+      cache_identity: first.equal?(second),
+      version: first.version,
+      role_count: first.role_names.length,
+      keyword_chain: first.role_chain("keyword"),
+      keyword_lsp_type: first.lsp_type("keyword"),
+      keyword_role: first.role?("keyword"),
+      keyword_modifier: first.modifier?("not-a-modifier")
+    }
+  end
+
+  def model_dsl_summary(vocabulary_path)
+    Dir.mktmpdir do |dir|
+      base_path = File.join(dir, "base.slt")
+      File.write(base_path, theme_source("base"))
+      derived_path = File.join(dir, "derived.slt")
+      File.write(derived_path, derived_theme_source("derived", "base"))
+      cycle_a = File.join(dir, "a.slt")
+      File.write(cycle_a, derived_theme_source("a", "b"))
+      cycle_b = File.join(dir, "b.slt")
+      File.write(cycle_b, derived_theme_source("b", "a"))
+
+      vocabulary = Semalume::Vocabulary.load(vocabulary_path)
+      base_artifact = Semalume::ModelDSL.compile_theme(File.read(base_path),
+                                                       vocabulary: vocabulary, source_path: base_path)
+      derived_artifact = Semalume::ModelDSL.compile_theme(File.read(derived_path),
+                                                          vocabulary: vocabulary, source_path: derived_path)
+      cycle_message = begin
+        Semalume::ModelDSL.compile_theme(File.read(cycle_a), vocabulary: vocabulary,
+                                                                 source_path: cycle_a)
+        ""
+      rescue Semalume::ModelDSL::Error => e
+        e.message
+      end
+      formatting = Semalume::ModelDSL.compile_formatting(formatting_source)
+      emitted = Semalume::ModelDSL.formatting_to_dsl(formatting)
+      recompiled = Semalume::ModelDSL.compile_formatting(emitted)
+      {
+        base_checksum: base_artifact["checksum"],
+        base_id: base_artifact["id"],
+        derived_checksum: derived_artifact["checksum"],
+        derived_id: derived_artifact["id"],
+        derived_base: derived_artifact["base"],
+        cycle_detected: cycle_message.include?("theme extends cycle"),
+        formatting_checksum: formatting["checksum"],
+        formatting_language: formatting["language"],
+        formatting_roundtrip: formatting == recompiled
+      }
+    end
+  end
+
+  def write_language_sources(root, vocabulary_path)
+    _ = vocabulary_path
+    lang_dir = File.join(root, "languages", "demo")
+    FileUtils.mkdir_p(File.join(lang_dir, "corpus"))
+    parg_path = File.join(lang_dir, "demo.parg")
+    File.write(parg_path, <<~PARG)
+      grammar SpecDemo version "1.0.0" edition 2 {
+        ident = ( 1*( %x61-7A ) ) as ident
+        number = ( 1*( %x30-39 ) ) as number
+        eq = ( "=" ) as eq
+        stmt = ident eq number
+        entry main: stmt
+        test main { accept "abc=123" }
+      }
+    PARG
+    smls_path = File.join(lang_dir, "demo.smls")
+    File.write(smls_path, <<~SEMALUME)
+      semalume_semantics "1.0" language demo {
+        grammar "demo.parg" entry "main"
+        rule ident -> scope entity.name.variable
+        rule number -> scope number.integer
+      }
+    SEMALUME
+    manifest = {
+      "kind" => "semalume.language",
+      "schema_version" => "1.0.0",
+      "id" => "demo",
+      "title" => "Demo",
+      "version" => "1.0.0",
+      "entries" => [{ "name" => "main", "grammar_entry" => "main" }],
+      "artifacts" => {
+        "grammar" => { "path" => "demo.parg", "source_hash" => sha256_file(parg_path) },
+        "semantics" => { "path" => "demo.smls", "source_hash" => sha256_file(smls_path) }
+      },
+      "service_model" => { "capabilities" => { "highlighting" => { "status" => "available" } } },
+      "provenance" => {
+        "upstream" => "rouge",
+        "upstream_version" => "5.1.0",
+        "upstream_class" => "Rouge::Lexers::Demo",
+        "license" => ["MIT"],
+        "pygments_notice" => true
+      },
+      "license" => ["MIT"],
+      "corpus" => "corpus/corpus.json",
+      "grammar_source" => {
+        "repository" => "parsanol/grammars",
+        "branch" => "main",
+        "commit" => "0" * 40,
+        "path" => "lite/grammars/demo.parg",
+        "sha256" => sha256_file(parg_path)
+      }
+    }
+    File.write(File.join(lang_dir, "manifest.json"), JSON.pretty_generate(manifest) + "\n")
+    lang_dir
+  end
+
+  def write_language_corpus(lang_dir, checksums)
+    corpus = {
+      "kind" => "semalume.corpus",
+      "schema_version" => "1.0.0",
+      "language" => "demo",
+      "artifacts" => {
+        "grammar_checksum" => checksums["grammar_checksum"],
+        "semantics_checksum" => checksums["semantics_checksum"]
+      },
+      "cases" => [{
+        "name" => "stmt",
+        "input" => "abc=123",
+        "tokens" => [
+          { "offset" => 0, "length" => 3, "role" => "entity.name.variable", "modifiers" => [] },
+          { "offset" => 3, "length" => 1, "role" => "punctuation", "modifiers" => [] },
+          { "offset" => 4, "length" => 3, "role" => "number.integer", "modifiers" => [] }
+        ]
+      }]
+    }
+    File.write(File.join(lang_dir, "corpus", "corpus.json"), JSON.pretty_generate(corpus) + "\n")
+  end
+
+  def build_language_fixture(root, vocabulary_path, out_dir: nil)
+    lang_dir = write_language_sources(root, vocabulary_path)
+    build_dir = out_dir || File.join(root, "build", "artifacts", "languages")
+    results = Semalume::Builder.build_languages(
+      languages_dir: File.join(root, "languages"),
+      out_dir: build_dir,
+      vocabulary_path: vocabulary_path
+    )
+    write_language_corpus(lang_dir, results.fetch("demo"))
+    [lang_dir, build_dir]
+  end
+
+  def write_theme_sources(root)
+    themes = File.join(root, "themes")
+    FileUtils.mkdir_p(themes)
+    File.write(File.join(themes, "base.slt"), theme_source("base"))
+    File.write(File.join(themes, "derived.slt"), derived_theme_source("derived", "base"))
+    themes
+  end
+
+  def write_formatting_sources(root)
+    dir = File.join(root, "formatting")
+    FileUtils.mkdir_p(dir)
+    File.write(File.join(dir, "demo.smlf"), formatting_source)
+    dir
+  end
+
+  def builder_summary(vocabulary_path)
+    Dir.mktmpdir do |root|
+      write_language_sources(root, vocabulary_path)
+      languages_out = File.join(root, "out", "languages")
+      languages = Semalume::Builder.build_languages(
+        languages_dir: File.join(root, "languages"),
+        out_dir: languages_out,
+        vocabulary_path: vocabulary_path
+      )
+      write_theme_sources(root)
+      themes = Semalume::Builder.build_themes(
+        themes_dir: root,
+        out_dir: File.join(root, "out", "themes"),
+        vocabulary_path: vocabulary_path
+      )
+      formatting_dir = write_formatting_sources(root)
+      formatting = Semalume::Builder.build_formatting(
+        formatting_dir: formatting_dir,
+        out_dir: File.join(root, "out", "formatting")
+      )
+      { languages: languages, themes: themes, formatting: formatting }
+    end
+  end
+
+  def validators_summary(vocabulary_path)
+    Dir.mktmpdir do |root|
+      lang_dir, build_dir = build_language_fixture(root, vocabulary_path)
+      language_result = Semalume::LanguageValidator.new(
+        lang_dir, vocabulary_path: vocabulary_path, build_dir: build_dir
+      ).validate
+      artifact_result = Semalume::ArtifactValidator.new(
+        File.join(build_dir, "demo", "demo.smls.json"),
+        vocabulary_path: vocabulary_path, source_dir: lang_dir
+      ).validate
+
+      rules = [{
+        "code" => "demo-001",
+        "severity" => "error",
+        "kind" => "duplicate-declaration",
+        "normalize" => "unquoted",
+        "declarations" => [{ "capture" => "ident" }]
+      }]
+      lint = {
+        "kind" => "semalume.semantic-lint",
+        "schema_version" => "1.0.0",
+        "language" => "demo",
+        "rules" => rules
+      }
+      lint["checksum"] = Semalume::CanonicalJSON.checksum(lint)
+      lint_path = File.join(root, "demo.smll.json")
+      File.write(lint_path, JSON.pretty_generate(lint) + "\n")
+      lint_result = Semalume::SemanticLintValidator.new(lint_path, language: "demo").validate
+
+      {
+        language_ok: language_result.ok,
+        language_errors: language_result.errors.map(&:to_s),
+        language_warnings: language_result.warnings.map(&:to_s),
+        artifact_ok: artifact_result.ok,
+        artifact_errors: artifact_result.errors.map(&:to_s),
+        lint_ok: lint_result.ok,
+        lint_errors: lint_result.errors.map(&:to_s)
+      }
+    end
+  end
+
+  def catalog_summary(vocabulary_path)
+    Dir.mktmpdir do |root|
+      _lang_dir, _build_dir = build_language_fixture(root, vocabulary_path,
+                                                    out_dir: File.join(root, "languages"))
+      write_theme_sources(root)
+      Semalume::Builder.build_themes(themes_dir: root, out_dir: root, vocabulary_path: vocabulary_path)
+      formatting_dir = write_formatting_sources(root)
+      Semalume::Builder.build_formatting(formatting_dir: formatting_dir, out_dir: formatting_dir)
+      FileUtils.cp(vocabulary_path, File.join(root, "vocabulary.json"))
+
+      catalog = Semalume::Catalog.new(data_dir: root)
+      stream = catalog.tokenize("demo", "abc=123")
+      runtime = catalog.runtime("demo")
+      format_result = runtime.format("abc=123")
+      {
+        language_ids: catalog.language_ids,
+        roles: stream.tokens.map(&:role),
+        reconstructs: stream.reconstructs?("abc=123"),
+        cached_runtime: catalog.runtime("demo").equal?(runtime),
+        css_has_prefix: catalog.css(theme: "base").include?(".sl-"),
+        theme_kind: JSON.parse(catalog.theme_json("base"))["kind"],
+        formatting_kind: JSON.parse(catalog.formatting_json("demo"))["kind"],
+        format_kind: format_result.kind,
+        format_formatted: format_result.formatted,
+        cst_complete: runtime.cst("abc=123").complete?
+      }
+    end
+  end
+
+  def data_layer_summary
+    Dir.mktmpdir do |root|
+      collection = Semalume::Collection.from_json(JSON.generate({
+        "kind" => "semalume.collection",
+        "schema_version" => "1.0.0",
+        "id" => "demo-collection",
+        "version" => "1.0.0",
+        "languages" => [{ "id" => "demo", "version" => ">=1.0.0" }]
+      }))
+      cache = Semalume::Cache.new(File.join(root, "cache"))
+      {
+        collection_id: collection.id,
+        collection_languages: collection.languages.map(&:id),
+        cache_empty: cache.artifacts.empty?,
+        cache_index_kind: cache.index["kind"],
+        semver: Semalume::Semver::Version.parse("1.2.3").to_s,
+        artifact_spec: Semalume::DataSupport.parse_artifact_spec("theme:github"),
+        install_command: Semalume::DataSupport.install_command("theme", "github")
+      }
+    end
+  end
+
+  # ------------------------------------------------------------------
+  # Job dispatch
+  # ------------------------------------------------------------------
+
+  def run_job(job, args)
+    case job
+    when :runtime then runtime_summary(*args)
+    when :native_module then native_module_summary(*args)
+    when :compiler then compiler_summary(*args)
+    when :vocabulary then vocabulary_summary(*args)
+    when :model_dsl then model_dsl_summary(*args)
+    when :builder then builder_summary(*args)
+    when :validators then validators_summary(*args)
+    when :catalog then catalog_summary(*args)
+    when :data_layer then data_layer_summary(*args)
+    else raise ArgumentError, "unknown Ractor job: #{job.inspect}"
+    end
+  end
+
+  def guarded_job(job, args)
+    run_job(job, args)
   rescue Exception => error
     { error: "#{error.class}: #{error.message}",
       backtrace: Array(error.backtrace).first(5) }
   end
 
-  def evaluate_in_ractors(workloads)
+  def evaluate_jobs(jobs)
+    jobs = jobs.map { |job, args| [job, Ractor.make_shareable(args)] }
     if defined?(Ractor::Port)
-      ports = Array.new(workloads.length) { Ractor::Port.new }
-      workloads.zip(ports).each do |(args, input), port|
-        Ractor.new(*args, input, port) do |g, c, t, v, source, output|
-          output.send(SemalumeRactorSpec.guarded_run(g, c, t, v, source))
+      ports = Array.new(jobs.length) { Ractor::Port.new }
+      jobs.zip(ports).each do |(job, args), port|
+        Ractor.new(job, args, port) do |job_name, job_args, output|
+          output.send(SemalumeRactorSpec.guarded_job(job_name, job_args))
         end
       end
       ports.map(&:receive)
     else
-      workers = workloads.map do |args, input|
-        Ractor.new(*args, input) do |g, c, t, v, source|
-          SemalumeRactorSpec.guarded_run(g, c, t, v, source)
+      workers = jobs.map do |job, args|
+        Ractor.new(job, args) do |job_name, job_args|
+          SemalumeRactorSpec.guarded_job(job_name, job_args)
         end
       end
       workers.map(&:take)
@@ -212,39 +635,171 @@ end
 
 demo_args, demo_input = SemalumeRactorSpec.build_fixture(SemalumeRactorSpec.demo_fixture)
 other_args, other_input = SemalumeRactorSpec.build_fixture(SemalumeRactorSpec.other_fixture)
-demo_baseline = SemalumeRactorSpec.run(*demo_args, demo_input)
-other_baseline = SemalumeRactorSpec.run(*other_args, other_input)
+vocabulary_path = Ractor.make_shareable(
+  File.expand_path("../../grammars/vocabulary/semalume-vocabulary.json", __dir__)
+)
+demo = SemalumeRactorSpec.demo_fixture
+other = SemalumeRactorSpec.other_fixture
 
-spec("runs the native runtime inside a Ractor") do
-  result = SemalumeRactorSpec.evaluate_in_ractors([[demo_args, demo_input]]).first
+baselines = {
+  runtime_demo: SemalumeRactorSpec.run_job(:runtime, [*demo_args, demo_input]),
+  runtime_other: SemalumeRactorSpec.run_job(:runtime, [*other_args, other_input]),
+  native_module: SemalumeRactorSpec.run_job(:native_module, [*demo_args, demo_input]),
+  compiler_demo: SemalumeRactorSpec.run_job(:compiler, [demo[:id], demo[:grammar_source],
+                                                         demo[:semantics_source], vocabulary_path]),
+  compiler_other: SemalumeRactorSpec.run_job(:compiler, [other[:id], other[:grammar_source],
+                                                          other[:semantics_source], vocabulary_path]),
+  vocabulary: SemalumeRactorSpec.run_job(:vocabulary, [vocabulary_path]),
+  model_dsl: SemalumeRactorSpec.run_job(:model_dsl, [vocabulary_path]),
+  builder: SemalumeRactorSpec.run_job(:builder, [vocabulary_path]),
+  validators: SemalumeRactorSpec.run_job(:validators, [vocabulary_path]),
+  catalog: SemalumeRactorSpec.run_job(:catalog, [vocabulary_path]),
+  data_layer: SemalumeRactorSpec.run_job(:data_layer, [])
+}
+
+spec("runs the full native Runtime surface inside a Ractor") do
+  result = SemalumeRactorSpec.evaluate_jobs([
+    [:runtime, [*demo_args, demo_input]]
+  ]).first
   check(!result[:error], "Ractor error: #{result[:error]} #{result[:backtrace]}")
+  check(result == baselines[:runtime_demo], "Ractor result matches main-thread baseline")
   check(result[:roles].include?("entity.name.variable"), "token roles inside Ractor")
   check(result[:roles].include?("operator"), "operator role inside Ractor")
-  check(JSON.parse(result[:present])["kind"] == "semalume.presentation",
-        "present_json kind inside Ractor")
-  check(JSON.parse(result[:semantic])["kind"] == "semalume.semantic-stream",
+  check(result[:reconstructs] == true, "token stream reconstructs input")
+  check(result[:semantic_stream_json_kind] == "semalume.semantic-stream",
         "semantic_stream_json inside Ractor")
-  check(result[:semantic_tokens].positive?, "semantic_tokens inside Ractor")
+  check(result[:semantic_stream_reconstructs] == true, "semantic_stream inside Ractor")
+  check(result[:semantic_tokens_kind] == "semalume.semantic-tokens",
+        "semantic_tokens inside Ractor")
+  check(result[:semantic_tokens_data_length].positive?, "semantic_tokens data inside Ractor")
+  check(result[:editor_tokens_kind] == "semalume.editor-tokens", "editor_tokens inside Ractor")
+  check(result[:editor_tokens_data_length].positive?, "editor_tokens data inside Ractor")
+  check(result[:present_kind] == "semalume.presentation", "present inside Ractor")
+  check(result[:present_json_kind] == "semalume.presentation", "present_json inside Ractor")
+  check(!result[:present_span_texts].empty?, "presentation spans inside Ractor")
   check(result[:html].include?("<span"), "render_html inside Ractor")
   check(result[:css].include?(".sl-"), "render_css inside Ractor")
+  check(result[:ansi].include?("\e["), "render_ansi inside Ractor")
+  check(result[:latex].include?("\\"), "render_latex inside Ractor")
+  check(result[:pdf_magic] == "%PDF-", "render_pdf inside Ractor")
+  check(result[:docx_magic] == "PK", "render_docx inside Ractor")
+  check(result[:docx_xml].include?("<"), "render_docx_xml inside Ractor")
   check(result[:cst_complete] == true, "cst inside Ractor")
+  check(result[:cst_node_count].positive?, "cst nodes inside Ractor")
   check(result[:format_kind] == "semalume.format-edits", "format inside Ractor")
   check(result[:format_formatted].is_a?(String), "format result inside Ractor")
-  check(result == demo_baseline, "Ractor result matches main-thread baseline")
+  check(result[:format_range_kind] == "semalume.format-edits", "format range inside Ractor")
+  check(result[:format_on_type_kind] == "semalume.format-edits", "format on-type inside Ractor")
+end
+
+spec("calls the SemalumeNative extension directly inside a Ractor") do
+  result = SemalumeRactorSpec.evaluate_jobs([
+    [:native_module, [*demo_args, demo_input]]
+  ]).first
+  check(!result[:error], "Ractor error: #{result[:error]} #{result[:backtrace]}")
+  check(result == baselines[:native_module], "native module result matches main-thread baseline")
+  check(JSON.parse(result[:token])["language"] == "demo", "native tokenize_json inside Ractor")
+  check(JSON.parse(result[:token])["tokens"].is_a?(Array), "native tokenize_json tokens inside Ractor")
+  check(result[:html].include?("<span"), "native render_html inside Ractor")
+  check(result[:css].include?(".sl-"), "native render_css inside Ractor")
+  check(result[:ansi].include?("\e["), "native render_ansi inside Ractor")
+  check(result[:direct_digests].length == 13, "every native Runtime method ran inside Ractor")
 end
 
 spec("runs native runtimes concurrently in multiple Ractors") do
-  results = SemalumeRactorSpec.evaluate_in_ractors([
-    [demo_args, demo_input],
-    [other_args, other_input]
+  results = SemalumeRactorSpec.evaluate_jobs([
+    [:runtime, [*demo_args, demo_input]],
+    [:runtime, [*other_args, other_input]]
   ])
-  check(results.length == 2, "two Ractor results")
   results.each { |result| check(!result[:error], "Ractor error: #{result[:error]} #{result[:backtrace]}") }
-  check(results[0] == demo_baseline, "demo Ractor result matches main-thread baseline")
-  check(results[1] == other_baseline, "other Ractor result matches main-thread baseline")
+  check(results[0] == baselines[:runtime_demo], "demo Ractor result matches main-thread baseline")
+  check(results[1] == baselines[:runtime_other], "other Ractor result matches main-thread baseline")
   check(results[0] != results[1], "different languages produce different results")
   check(results[1][:roles].include?("keyword"), "keyword role inside Ractor")
   check(results[1][:roles].include?("punctuation"), "punctuation role inside Ractor")
+end
+
+spec("compiles PARG grammars and semantics inside a Ractor with identical artifacts") do
+  results = SemalumeRactorSpec.evaluate_jobs([
+    [:compiler, [demo[:id], demo[:grammar_source], demo[:semantics_source], vocabulary_path]],
+    [:compiler, [other[:id], other[:grammar_source], other[:semantics_source], vocabulary_path]]
+  ])
+  results.each { |result| check(!result[:error], "Ractor error: #{result[:error]} #{result[:backtrace]}") }
+  check(results[0] == baselines[:compiler_demo], "demo compile matches main-thread baseline")
+  check(results[1] == baselines[:compiler_other], "other compile matches main-thread baseline")
+  check(results[0][:parg_cache_identity] == true, "PargSource compile cache is Ractor-local")
+  check(results[0][:compiler_ok] == true, "semantics compiler succeeded inside Ractor")
+  check(results[0][:parg_metadata_matches_direct] == true,
+        "PargSource metadata matches direct compile inside Ractor")
+  check(results[0][:compiler_artifact]["checksum"].start_with?("sha256:"),
+        "compiled artifact checksum inside Ractor")
+end
+
+spec("loads the vocabulary with a Ractor-local cache inside a Ractor") do
+  result = SemalumeRactorSpec.evaluate_jobs([[:vocabulary, [vocabulary_path]]]).first
+  check(!result[:error], "Ractor error: #{result[:error]} #{result[:backtrace]}")
+  check(result == baselines[:vocabulary], "vocabulary result matches main-thread baseline")
+  check(result[:cache_identity] == true, "Vocabulary load cache is Ractor-local")
+  check(result[:keyword_role] == true, "vocabulary role lookup inside Ractor")
+end
+
+spec("compiles themes with extends, formatting models, and cycle detection inside Ractors") do
+  results = SemalumeRactorSpec.evaluate_jobs([
+    [:model_dsl, [vocabulary_path]],
+    [:model_dsl, [vocabulary_path]]
+  ])
+  results.each { |result| check(!result[:error], "Ractor error: #{result[:error]} #{result[:backtrace]}") }
+  results.each do |result|
+    check(result == baselines[:model_dsl], "model DSL result matches main-thread baseline")
+    check(result[:derived_base].is_a?(Hash), "derived theme resolved its base inside Ractor")
+    check(result[:cycle_detected] == true, "theme extends cycle detected inside Ractor")
+    check(result[:formatting_roundtrip] == true, "formatting round-trip inside Ractor")
+  end
+end
+
+spec("builds languages, themes, and formatting packages inside a Ractor") do
+  result = SemalumeRactorSpec.evaluate_jobs([[:builder, [vocabulary_path]]]).first
+  check(!result[:error], "Ractor error: #{result[:error]} #{result[:backtrace]}")
+  check(result == baselines[:builder], "builder result matches main-thread baseline")
+  check(result[:languages]["demo"]["grammar_checksum"].start_with?("sha256:"), "built language checksum")
+  check(result[:themes].key?("derived"), "built derived theme")
+  check(result[:formatting].key?("demo"), "built formatting model")
+end
+
+spec("runs language, artifact, and semantic-lint validators inside a Ractor") do
+  result = SemalumeRactorSpec.evaluate_jobs([[:validators, [vocabulary_path]]]).first
+  check(!result[:error], "Ractor error: #{result[:error]} #{result[:backtrace]}")
+  check(result == baselines[:validators], "validator result matches main-thread baseline")
+  check(result[:language_ok] == true, "LanguageValidator ok inside Ractor: #{result[:language_errors]}")
+  check(result[:language_errors].empty?, "LanguageValidator errors inside Ractor")
+  check(result[:language_warnings].empty?, "LanguageValidator warnings inside Ractor")
+  check(result[:artifact_ok] == true, "ArtifactValidator ok inside Ractor: #{result[:artifact_errors]}")
+  check(result[:artifact_errors].empty?, "ArtifactValidator errors inside Ractor")
+  check(result[:lint_ok] == true, "SemanticLintValidator ok inside Ractor: #{result[:lint_errors]}")
+  check(result[:lint_errors].empty?, "SemanticLintValidator errors inside Ractor")
+end
+
+spec("loads a compiled Catalog data directory and highlights inside a Ractor") do
+  result = SemalumeRactorSpec.evaluate_jobs([[:catalog, [vocabulary_path]]]).first
+  check(!result[:error], "Ractor error: #{result[:error]} #{result[:backtrace]}")
+  check(result == baselines[:catalog], "catalog result matches main-thread baseline")
+  check(result[:language_ids] == ["demo"], "catalog language ids inside Ractor")
+  check(result[:reconstructs] == true, "catalog tokenizer reconstructs input inside Ractor")
+  check(result[:cached_runtime] == true, "catalog runtime cache inside Ractor")
+  check(result[:css_has_prefix] == true, "catalog CSS inside Ractor")
+  check(result[:theme_kind] == "semalume.theme", "catalog theme inside Ractor")
+  check(result[:formatting_kind] == "semalume.formatting", "catalog formatting inside Ractor")
+  check(result[:format_kind] == "semalume.format-edits", "catalog formatting runtime inside Ractor")
+  check(result[:cst_complete] == true, "catalog CST inside Ractor")
+end
+
+spec("runs the data-layer helpers and cache inside a Ractor") do
+  result = SemalumeRactorSpec.evaluate_jobs([[:data_layer, []]]).first
+  check(!result[:error], "Ractor error: #{result[:error]} #{result[:backtrace]}")
+  check(result == baselines[:data_layer], "data layer result matches main-thread baseline")
+  check(result[:collection_languages] == ["demo"], "collection requirements inside Ractor")
+  check(result[:cache_empty] == true, "cache index inside Ractor")
+  check(result[:artifact_spec] == ["theme", "github"], "data support inside Ractor")
 end
 
 puts "ractor specs: #{FAILURES.empty? ? 'all passed' : "#{FAILURES.length} failed"}"

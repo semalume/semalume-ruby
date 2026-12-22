@@ -10,12 +10,12 @@ module Semalume
       expanded = File.expand_path(path)
       stat = File.stat(expanded)
       stamp = [stat.mtime, stat.size]
-      cached = @cache && @cache[expanded]
+      cache = Thread.current[:semalume_vocabulary_cache] ||= {}
+      cached = cache[expanded]
       return cached[1] if cached && cached[0] == stamp
 
       vocabulary = new(JSON.parse(File.read(expanded)), path: path)
-      @cache ||= {}
-      @cache[expanded] = [stamp, vocabulary]
+      cache[expanded] = [stamp, vocabulary]
       vocabulary
     end
 

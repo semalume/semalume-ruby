@@ -32,7 +32,7 @@ module Semalume
       "indent_width" => Integer,
       "line_width" => Integer,
       "line_ending" => String,
-      "final_newline" => [TrueClass, FalseClass],
+      "final_newline" => [TrueClass, FalseClass].freeze,
       "max_blank_lines" => Integer,
     }.freeze
     FORMATTING_DEFAULTS = {
@@ -282,6 +282,11 @@ module Semalume
     end
 
     def compile_theme(text, vocabulary: nil, source_path: nil, resolve_base: nil)
+      compile_theme_with_stack(text, vocabulary: vocabulary, source_path: source_path,
+                               resolve_base: resolve_base, stack: [])
+    end
+
+    def compile_theme_with_stack(text, vocabulary:, source_path:, resolve_base:, stack:)
       root = parse(text)
       unless root.key == "semalume_theme"
         raise Error.new("theme source must start with semalume_theme \"<id>\" {", line: root.line)
@@ -406,7 +411,7 @@ module Semalume
       end
 
       if extends_id
-        base_theme = resolve_base_theme(extends_id, source_path, vocabulary, resolve_base)
+        base_theme = resolve_base_theme(extends_id, source_path, vocabulary, resolve_base, stack: stack)
         derived = { "selectors" => selectors, "named_styles" => named_styles, "aliases" => aliases }
         envelope = merge_theme_extension(base_theme, id, name, version, vocabulary_version, variant_of,
                                          fallback, derived, extends_id, vocabulary)
@@ -437,10 +442,11 @@ module Semalume
       envelope["named_styles"] = named_styles unless named_styles.empty?
       CanonicalJSON.with_checksum(envelope)
     end
+    private_class_method :compile_theme_with_stack
 
     # Resolves a derived theme's base theme (from an explicit resolver or a
     # sibling `.slt` source next to the derived theme source).
-    def resolve_base_theme(base_id, source_path, vocabulary, resolve_base)
+    def resolve_base_theme(base_id, source_path, vocabulary, resolve_base, stack: nil)
       if resolve_base
         base = resolve_base.call(base_id)
         raise Error.new("base theme #{base_id.inspect} not found", line: 1) if base.nil?
@@ -452,15 +458,16 @@ module Semalume
       base_path = File.join(File.dirname(File.expand_path(source_path)), "#{base_id}.slt")
       raise Error.new("extends #{base_id.inspect}: base theme source #{base_path} not found", line: 1) unless File.file?(base_path)
 
-      @theme_compile_stack ||= []
-      if @theme_compile_stack.include?(base_path)
-        raise Error.new("theme extends cycle: #{( @theme_compile_stack + [base_path]).join(" -> ")}", line: 1)
+      stack ||= []
+      if stack.include?(base_path)
+        raise Error.new("theme extends cycle: #{(stack + [base_path]).join(" -> ")}", line: 1)
       end
-      @theme_compile_stack.push(base_path)
+      stack.push(base_path)
       begin
-        compile_theme(File.read(base_path), vocabulary: vocabulary, source_path: base_path)
+        compile_theme_with_stack(File.read(base_path), vocabulary: vocabulary, source_path: base_path,
+                                 resolve_base: resolve_base, stack: stack)
       ensure
-        @theme_compile_stack.pop
+        stack.pop
       end
     end
 

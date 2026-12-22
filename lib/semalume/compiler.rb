@@ -20,7 +20,7 @@ module Semalume
       "whitespace_role" => "whitespace",
       "unparsed_role" => "unparsed",
       "invalid_role" => "invalid",
-      "modifiers" => [],
+      "modifiers" => [].freeze,
     }.freeze
 
     attr_reader :source_path, :vocabulary
