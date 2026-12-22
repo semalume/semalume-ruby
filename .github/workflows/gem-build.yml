@@ -82,18 +82,20 @@ jobs:
           name: semalume-data
           path: data/
 
-      # rb_sys 0.9.130 pins rake-compiler-dock 1.12.0, whose cross-rubies
-      # map and image have no Ruby 4.1; 1.13.0.rc2 adds 4.1.0 and the
-      # matching image tag. Drop both when stable rb_sys allows it.
-      - name: Install rake-compiler-dock 1.13.0.rc2 for Ruby 4.1 cross-build
-        run: gem install rake-compiler-dock -v 1.13.0.rc2 --no-document
-
+      # Ruby 4.1 platform gems: rb_sys 0.9.130 pins rake-compiler-dock 1.12.0,
+      # whose cross-rubies map and image have no Ruby 4.1. The 1.13.0.rc2
+      # image carries 4.1.0. Pass its ruby set via RUBY_CC_VERSION, which
+      # rb-sys-dock reads directly when --ruby-versions is omitted (the
+      # --ruby-versions resolver would read the pinned 1.12.0 map and reject
+      # 4.1), and select the image with tag. Drop this when a stable rb_sys
+      # ships a 4.1-capable dock.
       - uses: oxidize-rb/actions/cross-gem@v1.5.0
+        env:
+          RUBY_CC_VERSION: "4.1.0:4.0.7:3.4.11:3.3.12"
         id: cross-gem
         with:
           platform: ${{ matrix.ruby-platform }}
           tag: "1.13.0.rc2"
-          ruby-versions: "3.3,3.4,4.0,4.1"
 
       - name: Assert the native extension and data ride the gem
         run: ruby .github/scripts/assert_bundled_engine.rb ${{ steps.cross-gem.outputs.gem-path }}
