@@ -25,6 +25,12 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby-version: ["3.4", "4.1"]
+    # 4.1 is experimental until GA (fleet: metanorma/metanorma#1928).
+    continue-on-error: ${{ matrix.ruby-version == '4.1' }}
     env:
       WORKSPACE: ${{ github.workspace }}
     steps:
@@ -34,10 +40,17 @@ jobs:
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.4"
+          ruby-version: ${{ matrix.ruby-version }}
 
       - name: Install parsanol
-        run: gem install parsanol --no-document
+        run: |
+          if ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.1") ? 0 : 1)'; then
+            # parsanol 1.8.20.0 caps Ruby at < 4.1.dev (parsanol/parsanol-ruby#681);
+            # the platform gem's pure-Ruby lane passes this suite on 4.1.
+            gem install parsanol --no-document --force
+          else
+            gem install parsanol --no-document
+          fi
 
       - name: Checkout grammars sibling
         run: git clone --depth 1 https://github.com/semalume/grammars.git "$WORKSPACE/grammars"
@@ -68,6 +81,12 @@ jobs:
 
   ractor:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby-version: ["3.4", "4.1"]
+    # 4.1 is experimental until GA (fleet: metanorma/metanorma#1928).
+    continue-on-error: ${{ matrix.ruby-version == '4.1' }}
     env:
       WORKSPACE: ${{ github.workspace }}
     steps:
@@ -77,7 +96,7 @@ jobs:
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.4"
+          ruby-version: ${{ matrix.ruby-version }}
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -85,7 +104,15 @@ jobs:
         run: git clone --depth 1 https://github.com/semalume/grammars.git "$WORKSPACE/grammars"
 
       - name: Install build gems
-        run: gem install --no-document rb_sys rake rake-compiler parsanol
+        run: |
+          gem install --no-document rb_sys rake rake-compiler
+          if ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.1") ? 0 : 1)'; then
+            # parsanol 1.8.20.0 caps Ruby at < 4.1.dev (parsanol/parsanol-ruby#681);
+            # the platform gem's pure-Ruby lane passes this suite on 4.1.
+            gem install --no-document --force parsanol
+          else
+            gem install --no-document parsanol
+          fi
 
       - name: Build native extension
         working-directory: semalume-ruby
