@@ -171,6 +171,11 @@ jobs:
 
       - name: Install and test gem
         run: |
+          if ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.1") ? 0 : 1)'; then
+            # parsanol 1.8.20.2 has no Ruby 4.1 platform binary yet; use the
+            # platform gem's pure-Ruby lane on 4.1 (parsanol/parsanol-ruby#681).
+            gem install --no-document --force parsanol
+          fi
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
@@ -198,6 +203,11 @@ jobs:
 
       - name: Install and test gem
         run: |
+          if ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.1") ? 0 : 1)'; then
+            # parsanol 1.8.20.2 has no Ruby 4.1 platform binary yet; use the
+            # platform gem's pure-Ruby lane on 4.1 (parsanol/parsanol-ruby#681).
+            gem install --no-document --force parsanol
+          fi
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
@@ -219,6 +229,11 @@ jobs:
 
       - name: Install and test gem
         run: |
+          if ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.1") ? 0 : 1)'; then
+            # parsanol 1.8.20.2 has no Ruby 4.1 platform binary yet; use the
+            # platform gem's pure-Ruby lane on 4.1 (parsanol/parsanol-ruby#681).
+            gem install --no-document --force parsanol
+          fi
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
@@ -240,6 +255,11 @@ jobs:
 
       - name: Install and test gem
         run: |
+          if ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.1") ? 0 : 1)'; then
+            # parsanol 1.8.20.2 has no Ruby 4.1 platform binary yet; use the
+            # platform gem's pure-Ruby lane on 4.1 (parsanol/parsanol-ruby#681).
+            gem install --no-document --force parsanol
+          fi
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
@@ -261,6 +281,11 @@ jobs:
 
       - name: Install and test gem
         run: |
+          if ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.1") ? 0 : 1)'; then
+            # parsanol 1.8.20.2 has no Ruby 4.1 platform binary yet; use the
+            # platform gem's pure-Ruby lane on 4.1 (parsanol/parsanol-ruby#681).
+            gem install --no-document --force parsanol
+          fi
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
@@ -282,6 +307,11 @@ jobs:
 
       - name: Install and test gem
         run: |
+          if ruby -e 'exit(Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.1") ? 0 : 1)'; then
+            # parsanol 1.8.20.2 has no Ruby 4.1 platform binary yet; use the
+            # platform gem's pure-Ruby lane on 4.1 (parsanol/parsanol-ruby#681).
+            gem install --no-document --force parsanol
+          fi
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
