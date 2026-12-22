@@ -10,5 +10,9 @@ crate-type = ["cdylib"]
 
 [dependencies]
 magnus = "0.9"
+# magnus pulls rb-sys with default-features = false; this direct dependency
+# restores rb-sys's default stable-api-compiled-fallback feature needed for
+# Ruby 4.1 preview headers in the cross-gem image.
+rb-sys = "0.9"
 semalume = { git = "https://github.com/semalume/semalume-rs.git", branch = "main" }
 serde_json = "1"
