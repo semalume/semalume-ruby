@@ -2,7 +2,7 @@
 
 module Semalume
   # Checked-in fallback; release builds stamp this via the workflow.
-  SOURCE_VERSION = "0.1.4"
+  SOURCE_VERSION = "0.1.28"
 
   module VersionResolver
     module_function
