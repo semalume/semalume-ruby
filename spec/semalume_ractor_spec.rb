@@ -581,6 +581,28 @@ module SemalumeRactorSpec
     with_catalog_fixture(vocabulary_path, root: root, &:shareable)
   end
 
+  def context_summary(context, fetch_name)
+    stream = context.tokenize("abc=123")
+    runtime = context.runtime
+    published = Semalume::Global.fetch(fetch_name)
+    vocabulary = Semalume::Global.fetch("spec_vocabulary")
+    {
+      shareable: context.shareable?,
+      language_ids: context.language_ids,
+      resolved: context.resolve_language("demo"),
+      roles: stream.tokens.map(&:role),
+      reconstructs: stream.reconstructs?("abc=123"),
+      cached_runtime: context.runtime.equal?(runtime),
+      css_has_prefix: context.css(scope: "sourcecode").include?("sourcecode "),
+      format_kind: runtime.format("abc=123").kind,
+      cst_complete: runtime.cst("abc=123").complete?,
+      global_fetched: published.equal?(context),
+      global_shareable: published.shareable?,
+      vocabulary_shareable: vocabulary.shareable?,
+      vocabulary_role: vocabulary.role?("entity.name.variable")
+    }
+  end
+
   def artifact_set_summary(set)
     stream = set.tokenize("abc=123")
     runtime = set.runtime
@@ -660,6 +682,7 @@ module SemalumeRactorSpec
     when :catalog then catalog_summary(*args)
     when :catalog_shareable then catalog_shareable_summary(args.last)
     when :artifact_set then artifact_set_summary(args.last)
+    when :context then context_summary(args.last, "spec_context")
     when :data_layer then data_layer_summary(*args)
     else raise ArgumentError, "unknown Ractor job: #{job.inspect}"
     end
@@ -741,6 +764,10 @@ snapshot = SemalumeRactorSpec.catalog_snapshot(vocabulary_path)
 snapshot_baseline = SemalumeRactorSpec.catalog_shareable_summary(snapshot)
 artifact_set = snapshot.artifact_set("demo", theme: "base")
 artifact_set_baseline = SemalumeRactorSpec.artifact_set_summary(artifact_set)
+context = Semalume::Context.for_language(artifact_set)
+Semalume::Global.publish("spec_context", context)
+Semalume::Global.publish("spec_vocabulary", Semalume::Vocabulary.publish(vocabulary_path))
+context_baseline = SemalumeRactorSpec.context_summary(context, "spec_context")
 
 spec("runs the full native Runtime surface inside a Ractor") do
   result = SemalumeRactorSpec.evaluate_jobs([
@@ -916,6 +943,21 @@ spec("publishes a shareable ArtifactSet with Ractor-local runtime context") do
   check(result[:cached_runtime] == true, "artifact set runtime memoised per Ractor")
   check(result[:format_kind] == "semalume.format-edits", "artifact set format runtime inside Ractor")
   check(result[:cst_complete] == true, "artifact set CST inside Ractor")
+end
+
+spec("publishes a Context and its global content for worker Ractors") do
+  check(context_baseline[:shareable] == true, "context is Ractor-shareable")
+  check(context_baseline[:language_ids] == ["demo"], "context language ids")
+  check(context_baseline[:global_fetched] == true, "context published through Global")
+  check(context_baseline[:vocabulary_shareable] == true, "published vocabulary is shareable")
+  result = SemalumeRactorSpec.evaluate_jobs([[:context, [context]]]).first
+  check(!result[:error], "Ractor error: #{result[:error]} #{result[:backtrace]}")
+  check(result == context_baseline, "context result matches main-thread baseline")
+  check(result[:global_fetched] == true, "worker reads published context by name")
+  check(result[:global_shareable] == true, "published context shareable inside Ractor")
+  check(result[:vocabulary_role] == true, "worker reads published vocabulary")
+  check(result[:css_has_prefix] == true, "context scoped CSS inside Ractor")
+  check(result[:cached_runtime] == true, "context runtime memoised per Ractor")
 end
 
 spec("runs the data-layer helpers and cache inside a Ractor") do
