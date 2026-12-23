@@ -16,9 +16,15 @@ on:
         required: false
         type: boolean
         default: false
+      build_run_id:
+        description: "Reuse gem artifacts from this workflow run (skips the build)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: write
+  actions: read
   id-token: write
   attestations: write
 
@@ -28,6 +34,7 @@ concurrency:
 
 jobs:
   build-and-release:
+    if: inputs.build_run_id == ''
     uses: ./.github/workflows/gem-build.yml
     with:
       version: ${{ inputs.version }}
@@ -41,9 +48,11 @@ jobs:
   publish:
     name: Publish gems and create release
     needs: build-and-release
+    if: inputs.build_run_id != '' || needs.build-and-release.result == 'success'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
+      actions: read
       id-token: write
       attestations: write
     env:
@@ -56,16 +65,36 @@ jobs:
           ruby-version: "3.4"
 
       - uses: actions/download-artifact@v4
+        if: inputs.build_run_id == ''
         with:
           pattern: cross-gem-*
           merge-multiple: true
           path: pkg/
 
       - uses: actions/download-artifact@v4
+        if: inputs.build_run_id == ''
         with:
           pattern: ruby41-gem-*
           merge-multiple: true
           path: pkg-ruby41/
+
+      - uses: actions/download-artifact@v4
+        if: inputs.build_run_id != ''
+        with:
+          pattern: cross-gem-*
+          merge-multiple: true
+          path: pkg/
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ github.token }}
+
+      - uses: actions/download-artifact@v4
+        if: inputs.build_run_id != ''
+        with:
+          pattern: ruby41-gem-*
+          merge-multiple: true
+          path: pkg-ruby41/
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ github.token }}
 
       - name: Use the Ruby 4.1 platform gems
         run: cp pkg-ruby41/*.gem pkg/
