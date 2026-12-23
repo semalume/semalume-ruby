@@ -314,9 +314,22 @@ Run the Ractor specs with:
 ruby -Ilib spec/semalume_ractor_spec.rb
 ```
 
-Each workload runs in its own Ractor. Parallel Ractor execution is exercised on Ruby >= 4.1;
-on Ruby 3.4 the workloads run one Ractor at a time to avoid CRuby's parallel-Ractor VM
-use-after-free (Ruby bugs #22075, #20934).
+Each workload runs in its own Ractor. Parallel Ractor execution is exercised on Ruby >= 4.0
+(gating legs); on Ruby 3.4 the workloads run one Ractor at a time to avoid CRuby's
+parallel-Ractor VM use-after-free (Ruby bugs #22075, #20934).
+
+## Compatibility rubric
+
+Load-time global monkeypatches are forbidden unless Parsanol exposes no explicit
+option/configuration for the behaviour. When a compatibility patch is unavoidable it must be
+version/constant-gated (`const_defined?` checks), live in the compile-only
+`Semalume::PargSource` adapter so highlighting-only load (`require "semalume"`, `Runtime`,
+`Catalog`) never requires Parsanol or applies a patch, cite the upstream issue that introduced
+the incompatible check, and keep compiled artifacts byte-identical. The current patches
+(duplicate-capture lint suppression, state-schema header leniency, Ractor shareability of
+compile registries) are documented on `Semalume::PargSource.apply_parsanol_compat!` and are
+loaded lazily when `PargSource` is first referenced on a compile path; a load-isolation spec
+in `spec/semalume_compiler_spec.rb` asserts the highlighting-only path stays patch-free.
 
 ## Runtime surface tiers
 
