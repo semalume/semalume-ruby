@@ -219,13 +219,16 @@ module SemalumeRactorSpec
     {
       roles: stream.tokens.map(&:role),
       reconstructs: stream.reconstructs?(input),
+      tokenize_json_language: JSON.parse(runtime.tokenize_json(input))["language"],
       semantic_stream_json_kind: JSON.parse(runtime.semantic_stream_json(input))["kind"],
       semantic_stream_kind: semantic_stream.kind,
       semantic_stream_reconstructs: semantic_stream.reconstructs?(input),
       semantic_tokens_kind: semantic_tokens.kind,
+      semantic_tokens_json_kind: JSON.parse(runtime.semantic_tokens_json(input))["kind"],
       semantic_tokens_encoding: semantic_tokens.encoding,
       semantic_tokens_data_length: semantic_tokens.data.length,
       editor_tokens_kind: editor_tokens.kind,
+      editor_tokens_json_kind: JSON.parse(runtime.editor_tokens_json(input))["kind"],
       editor_tokens_data_length: editor_tokens.data.length,
       present_kind: present.kind,
       present_json_kind: JSON.parse(runtime.present_json(input, theme_json: theme_json,
@@ -245,7 +248,9 @@ module SemalumeRactorSpec
       docx_xml: runtime.render_docx_xml(input, theme_json: theme_json, vocabulary_json: vocabulary_json),
       cst_complete: cst.complete?,
       cst_node_count: cst.nodes.length,
+      cst_json_kind: JSON.parse(runtime.cst_json(input))["kind"],
       format_kind: format.kind,
+      format_json_kind: JSON.parse(runtime.format_json(input))["kind"],
       format_formatted: format.formatted,
       format_range_kind: format_range.kind,
       format_range_formatted: format_range.formatted,
@@ -687,13 +692,18 @@ spec("runs the full native Runtime surface inside a Ractor") do
   check(result[:roles].include?("entity.name.variable"), "token roles inside Ractor")
   check(result[:roles].include?("operator"), "operator role inside Ractor")
   check(result[:reconstructs] == true, "token stream reconstructs input")
+  check(result[:tokenize_json_language] == "demo", "tokenize_json inside Ractor")
   check(result[:semantic_stream_json_kind] == "semalume.semantic-stream",
         "semantic_stream_json inside Ractor")
   check(result[:semantic_stream_reconstructs] == true, "semantic_stream inside Ractor")
   check(result[:semantic_tokens_kind] == "semalume.semantic-tokens",
         "semantic_tokens inside Ractor")
+  check(result[:semantic_tokens_json_kind] == "semalume.semantic-tokens",
+        "semantic_tokens_json inside Ractor")
   check(result[:semantic_tokens_data_length].positive?, "semantic_tokens data inside Ractor")
   check(result[:editor_tokens_kind] == "semalume.editor-tokens", "editor_tokens inside Ractor")
+  check(result[:editor_tokens_json_kind] == "semalume.editor-tokens",
+        "editor_tokens_json inside Ractor")
   check(result[:editor_tokens_data_length].positive?, "editor_tokens data inside Ractor")
   check(result[:present_kind] == "semalume.presentation", "present inside Ractor")
   check(result[:present_json_kind] == "semalume.presentation", "present_json inside Ractor")
@@ -707,7 +717,9 @@ spec("runs the full native Runtime surface inside a Ractor") do
   check(result[:docx_xml].include?("<"), "render_docx_xml inside Ractor")
   check(result[:cst_complete] == true, "cst inside Ractor")
   check(result[:cst_node_count].positive?, "cst nodes inside Ractor")
+  check(result[:cst_json_kind] == "semalume.cst", "cst_json inside Ractor")
   check(result[:format_kind] == "semalume.format-edits", "format inside Ractor")
+  check(result[:format_json_kind] == "semalume.format-edits", "format_json inside Ractor")
   check(result[:format_formatted].is_a?(String), "format result inside Ractor")
   check(result[:format_range_kind] == "semalume.format-edits", "format range inside Ractor")
   check(result[:format_on_type_kind] == "semalume.format-edits", "format on-type inside Ractor")
