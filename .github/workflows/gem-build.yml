@@ -6,6 +6,10 @@ on:
   workflow_dispatch:
   push:
     branches: [main, master, "cross-gem/*", "pkg/*"]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".github/ISSUE_TEMPLATE/**"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -42,9 +46,23 @@ jobs:
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.4"
+          ruby-version: "4.0"
+
+      - name: Resolve data cache inputs
+        id: cache-inputs
+        run: |
+          echo "grammars=$(git ls-remote https://github.com/semalume/grammars.git HEAD | cut -f1)" >> "$GITHUB_OUTPUT"
+          echo "themes=$(git ls-remote https://github.com/semalume/themes.git HEAD | cut -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore compiled data cache
+        id: data-cache
+        uses: actions/cache@v4
+        with:
+          path: data
+          key: compiled-data-${{ hashFiles('lib/**/*.rb', 'exe/**', 'Cargo.toml', 'Cargo.lock', 'ext/**') }}-${{ steps.cache-inputs.outputs.grammars }}-${{ steps.cache-inputs.outputs.themes }}
 
       - name: Build compiled data
+        if: steps.data-cache.outputs.cache-hit != 'true'
         run: |
           git clone --depth 1 https://github.com/semalume/grammars.git "$RUNNER_TEMP/semalume-src/grammars"
           git clone --depth 1 https://github.com/semalume/themes.git "$RUNNER_TEMP/semalume-src/themes"
@@ -52,7 +70,7 @@ jobs:
           ruby "$RUNNER_TEMP/semalume-src/grammars/tools/parsanol_sync.rb" \
             --root "$RUNNER_TEMP/semalume-src/grammars" \
             --fetch-pin "$RUNNER_TEMP/parsanol-grammars" --materialize --check
-          ruby -Ilib exe/semalume build --roots "$RUNNER_TEMP/semalume-src" --vocabulary "$RUNNER_TEMP/semalume-src/grammars/vocabulary/semalume-vocabulary.json"
+          ruby -Ilib exe/semalume build --jobs 4 --roots "$RUNNER_TEMP/semalume-src" --vocabulary "$RUNNER_TEMP/semalume-src/grammars/vocabulary/semalume-vocabulary.json"
           mkdir -p data
           cp -R "$RUNNER_TEMP/semalume-src/build/artifacts/." data/
 

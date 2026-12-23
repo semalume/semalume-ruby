@@ -189,6 +189,40 @@ Dir.mktmpdir do |dir|
     index = JSON.parse(File.read(File.join(out_dir, "index.json")))
     raise "index version missing" unless index.dig("languages", "demo", "version") == "2.3.4"
     raise "builder result version missing" unless results.dig("demo", "version") == "2.3.4"
+
+    demo2_dir = File.join(languages_dir, "demo2")
+    FileUtils.mkdir_p(File.join(demo2_dir, "corpus"))
+    File.write(File.join(demo2_dir, "demo2.parg"), File.read(File.join(demo_dir, "demo.parg")).sub("SpecDemo", "SpecDemo2"))
+    File.write(File.join(demo2_dir, "demo2.smls"), valid_source.sub("language demo", "language demo2")
+                                                          .sub('"demo.parg"', '"demo2.parg"'))
+    File.write(File.join(demo2_dir, "manifest.json"),
+               JSON.pretty_generate(manifest.merge("id" => "demo2", "title" => "Demo2", "aliases" => ["demo2"])))
+    sequential_dir = File.join(dir, "built-sequential")
+    sequential_results = Semalume::Builder.build_languages(
+      languages_dir: languages_dir, out_dir: sequential_dir, vocabulary_path: vocabulary_path
+    )
+    parallel_dir = File.join(dir, "built-parallel")
+    parallel_results = Semalume::Builder.build_languages(
+      languages_dir: languages_dir, out_dir: parallel_dir, vocabulary_path: vocabulary_path, jobs: 2
+    )
+    raise "parallel builder results differ" unless parallel_results == sequential_results
+    raise "parallel builder index order differs" unless
+      File.read(File.join(parallel_dir, "index.json")) == File.read(File.join(sequential_dir, "index.json"))
+
+    %w[demo demo2].each do |id|
+      %w[package.json parg.json smls.json].each do |suffix|
+        sequential_bytes = File.binread(File.join(sequential_dir, id, "#{id}.#{suffix}"))
+        parallel_bytes = File.binread(File.join(parallel_dir, id, "#{id}.#{suffix}"))
+        raise "parallel #{id} #{suffix} differs from sequential build" unless parallel_bytes == sequential_bytes
+      end
+    end
+    raise "invalid jobs value accepted" unless begin
+      Semalume::Builder.build_languages(languages_dir: languages_dir, out_dir: out_dir,
+                                        vocabulary_path: vocabulary_path, jobs: 0)
+      false
+    rescue ArgumentError
+      true
+    end
   end
 
   spec("compiles a delegating composition with no rule bindings") do
