@@ -124,7 +124,20 @@ jobs:
         working-directory: semalume-ruby
         run: ruby -Ilib spec/semalume_ractor_spec.rb
 
+  data:
+    # Canonical data build: the runtime specs consume the same checksummed
+    # semalume-data artifact as the gem build and the site snapshot refresh.
+    uses: semalume/grammars/.github/workflows/data-build.yml@main
+    with:
+      ruby_ref: ${{ github.sha }}
+      attest: false
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+
   runtime:
+    needs: data
     runs-on: ubuntu-latest
     env:
       WORKSPACE: ${{ github.workspace }}
@@ -139,62 +152,21 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Checkout grammars and themes siblings
-        run: |
-          git clone --depth 1 https://github.com/semalume/grammars.git "$WORKSPACE/grammars"
-          git clone --depth 1 https://github.com/semalume/themes.git "$WORKSPACE/themes"
-
       - name: Install build gems
-        run: gem install --no-document rb_sys rake rake-compiler && gem install --no-document parsanol -v 1.8.20.7
-
-      - name: Materialize grammar sources from parsanol/grammars
-        run: ruby "$WORKSPACE/grammars/tools/parsanol_sync.rb" --root "$WORKSPACE/grammars" --fetch-pin "$RUNNER_TEMP/parsanol-grammars" --materialize --check
+        run: gem install --no-document rb_sys rake rake-compiler
 
       - name: Build native extension
         working-directory: semalume-ruby
         run: rake compile
 
-      - name: Build compiled artifacts for runtime specs
-        run: |
-          set -euo pipefail
-          ROOTS="$RUNNER_TEMP/semalume-roots"
-          mkdir -p "$ROOTS/grammars/languages" "$ROOTS/grammars/formatting" "$ROOTS/themes/themes"
+      - uses: actions/download-artifact@v4
+        with:
+          name: semalume-data
+          path: semalume-data
 
-          # Transitive embedded-language closure of the languages used by the
-          # catalog and data specs (json, css, html, javascript, ruby).
-          ruby - "$WORKSPACE" > "$RUNNER_TEMP/languages.txt" <<'RUBY'
-          workspace = ARGV[0]
-          queue = %w[json css html javascript ruby]
-          seen = {}
-          until queue.empty?
-            id = queue.shift
-            next if seen[id]
-            next unless File.directory?(File.join(workspace, "grammars", "languages", id))
-            seen[id] = true
-            source = File.join(workspace, "grammars", "languages", id, "#{id}.smls")
-            next unless File.file?(source)
-            File.read(source).scan(/"\.\.\/([A-Za-z0-9_]+)\//).flatten.each { |dep| queue << dep }
-          end
-          puts seen.keys.sort
-          RUBY
-
-          while IFS= read -r id; do
-            [ -n "$id" ] || continue
-            ln -s "$WORKSPACE/grammars/languages/$id" "$ROOTS/grammars/languages/$id"
-          done < "$RUNNER_TEMP/languages.txt"
-          for file in "$WORKSPACE"/grammars/formatting/*.smlf; do
-            ln -s "$file" "$ROOTS/grammars/formatting/$(basename "$file")"
-          done
-          for file in "$WORKSPACE"/themes/themes/*.slt; do
-            ln -s "$file" "$ROOTS/themes/themes/$(basename "$file")"
-          done
-
-          ruby -I "$WORKSPACE/semalume-ruby/lib" "$WORKSPACE/semalume-ruby/exe/semalume" build \
-            --roots "$ROOTS" \
-            --vocabulary "$WORKSPACE/grammars/vocabulary/semalume-vocabulary.json"
-
-          mkdir -p "$WORKSPACE/build"
-          cp -R "$ROOTS/build/artifacts" "$WORKSPACE/build/artifacts"
+      - name: Install canonical data artifact
+        working-directory: semalume-ruby
+        run: .github/scripts/install-data-artifact.sh "$WORKSPACE/semalume-data" "$WORKSPACE/build/artifacts"
 
       - name: Catalog specs
         working-directory: semalume-ruby
