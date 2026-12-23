@@ -258,6 +258,21 @@ Each workload runs in its own Ractor. Parallel Ractor execution is exercised on 
 on Ruby 3.4 the workloads run one Ractor at a time to avoid CRuby's parallel-Ractor VM
 use-after-free (Ruby bugs #22075, #20934).
 
+## Runtime surface tiers
+
+`Semalume::Runtime` binds every engine surface the Ruby platform ships, in both a typed and a
+raw-JSON form with identical inputs across runtimes: `tokenize`/`tokenize_json`,
+`semantic_stream`/`semantic_stream_json`, `semantic_tokens`/`semantic_tokens_json`,
+`editor_tokens`/`editor_tokens_json`, `format`/`format_json`, `cst`/`cst_json`,
+`render_html`, `render_ansi`, `render_latex`, `render_pdf`, `render_docx`, `render_docx_xml`,
+`present_json`, and `Runtime.render_css`. The typed wrappers (`TokenStream`, `SemanticStream`,
+`FormatResult`, `Cst`, ...) are thin readers over the canonical JSON payloads.
+
+Incremental reparse, the workspace semantic index (symbols, definitions/references, rename,
+SCIP/LSIF export), and the LSP/MCP/SMP servers are engine-tier capabilities: they live only in
+the `semalume-rs` binary and library and are not bound into the Ruby/TS/Py runtimes. Callers
+that need them shell out to `semalume-rs` (`index`, `lsp`, `mcp`, `smp`) or link the Rust crate.
+
 ## Compiler API
 
 The compiler side exposes `Semalume::Parser`, `Semalume::Compiler`, `Semalume::PargSource`,
