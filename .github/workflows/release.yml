@@ -176,12 +176,13 @@ jobs:
 
       - name: Add the Ruby 4.1 library to the platform gem
         run: |
-          native="$(find lib/semalume/4.1 -name 'semalume_native.*' | head -n 1)"
+          native="$(find lib/semalume -maxdepth 1 -name 'semalume_native.*' | head -n 1)"
           test -n "$native"
+          rel="lib/semalume/4.1/$(basename "$native")"
           ruby .github/scripts/inject_native.rb \
             pkg-cross/semalume-*-${{ matrix.platform }}.gem \
             "$native" \
-            "lib/semalume/4.1/$(basename "$native")" \
+            "$rel" \
             pkg/
 
       - name: Assert the native extension and data ride the gem
