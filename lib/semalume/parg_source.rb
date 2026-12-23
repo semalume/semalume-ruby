@@ -18,6 +18,20 @@ module Semalume
     attr_reader :path, :envelope
 
     class << self
+      # Compatibility rubric: no load-time global monkeypatches unless Parsanol
+      # exposes no explicit option/configuration for the behaviour. When a
+      # patch is unavoidable it must:
+      #   1. be version/constant-gated (const_defined? checks, no version
+      #      arithmetic that could fire on an unknown future Parsanol),
+      #   2. live in this compile-only adapter so highlighting-only load
+      #      (`require "semalume"`, Runtime/Catalog) never requires Parsanol
+      #      or applies any patch (see spec/semalume_compiler_spec.rb),
+      #   3. cite the upstream issue that introduced the incompatible check
+      #      and why existing published artifacts must keep compiling, and
+      #   4. preserve byte-identical compiled artifacts.
+      # All four patches below target compile-time lint/state-schema/registry
+      # internals that Parsanol does not expose as options.
+      #
       # parsanol-ruby#655 rejects duplicate capture names inside one sequence;
       # Semalume token grammars intentionally reuse a capture name for
       # repeated token leaves (for example the opening and closing quote of a

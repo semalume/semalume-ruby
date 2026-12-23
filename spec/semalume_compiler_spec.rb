@@ -305,5 +305,23 @@ Dir.mktmpdir do |dir|
   end
 end
 
+spec("highlighting-only load is isolated from Parsanol compatibility patches") do
+  require "rbconfig"
+  library = File.expand_path("../lib", __dir__)
+  script = <<~RUBY
+    $LOAD_PATH.unshift(#{library.inspect})
+    require "semalume"
+    highlighting_only = $LOADED_FEATURES.grep(/parsanol|parg_source/).empty?
+    Semalume.context
+    after_context = $LOADED_FEATURES.grep(/parsanol|parg_source/).empty?
+    require "semalume/parg_source"
+    compiling_loaded = $LOADED_FEATURES.grep(/parsanol/).any?
+    puts [highlighting_only, after_context, compiling_loaded].inspect
+  RUBY
+  out, err, status = Open3.capture3(RbConfig.ruby, "-e", script)
+  raise "load isolation subprocess failed: #{err}" unless status.success?
+  raise "highlighting load is not isolated from Parsanol: #{out.inspect}" unless out.strip == "[true, true, true]"
+end
+
 puts "specs: #{failures.zero? ? 'all passed' : "#{failures} failed"}"
 exit(failures.zero? ? 0 : 1)
