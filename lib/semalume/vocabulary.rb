@@ -6,6 +6,16 @@ module Semalume
   class Vocabulary
     attr_reader :version, :roles, :modifiers, :path
 
+    # Publishes the vocabulary as global read-only content: deeply frozen and
+    # Ractor-shareable, so one load can be shared with every worker Ractor.
+    # `load` stays the per-Ractor (context) path with its local mtime cache.
+    def self.publish(path)
+      expanded = File.expand_path(path)
+      vocabulary = new(JSON.parse(File.read(expanded)), path: path)
+      Ractor.make_shareable(vocabulary) if defined?(Ractor)
+      vocabulary
+    end
+
     def self.load(path)
       expanded = File.expand_path(path)
       stat = File.stat(expanded)
@@ -26,6 +36,10 @@ module Semalume
         out[role.fetch("name")] = role
       end
       @modifiers = data.fetch("modifiers").map { |modifier| modifier.fetch("name") }
+    end
+
+    def shareable?
+      !defined?(Ractor) || Ractor.shareable?(self)
     end
 
     def role?(name)
