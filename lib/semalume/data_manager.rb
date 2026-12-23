@@ -198,6 +198,9 @@ module Semalume
 
     def http_get(url, redirects = 5)
       uri = URI.parse(url)
+      unless %w[http https].include?(uri.scheme)
+        raise DataError, "unsupported URL scheme for #{url}: #{uri.scheme.inspect}"
+      end
       http = Net::HTTP.new(uri.host, uri.port)
       http.use_ssl = uri.scheme == "https"
       http.open_timeout = 15
@@ -205,17 +208,23 @@ module Semalume
       response = http.get(uri.request_uri)
       case response
       when Net::HTTPSuccess
-        response.body
+        body = response.body.to_s
+        raise DataError, "download too large (#{body.bytesize} bytes): #{url}" if body.bytesize > 64 * 1024 * 1024
+
+        body
       when Net::HTTPRedirection
         raise DataError, "too many redirects downloading #{url}" if redirects <= 0
 
         location = response["location"]
-        target = URI.join(url, location).to_s
-        http_get(target, redirects - 1)
+        target = URI.join(url, location)
+        if uri.scheme == "https" && target.scheme != "https"
+          raise DataError, "refusing HTTPS downgrade redirect: #{url} -> #{target}"
+        end
+        http_get(target.to_s, redirects - 1)
       else
         raise DataError, "cannot download #{url}: HTTP #{response.code} #{response.message}"
       end
-    rescue SocketError, SystemCallError, Timeout::Error, IOError, OpenSSL::SSL::SSLError => e
+    rescue URI::InvalidURIError, SocketError, SystemCallError, Timeout::Error, IOError, OpenSSL::SSL::SSLError => e
       raise DataError, "cannot download #{url}: #{e.class}: #{e.message}"
     end
 
