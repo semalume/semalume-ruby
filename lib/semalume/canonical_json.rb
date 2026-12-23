@@ -1,14 +1,18 @@
 # frozen_string_literal: true
 
 # Canonical JSON + checksum helper shared by Semalume tooling.
-# Matches the Parsanol artifact convention: recursively key-sorted objects,
-# no insignificant whitespace, UTF-8 strings, integers only.
+# Matches the Parsanol artifact convention and the shared conformance fixture
+# (grammars/conformance/canonical-json.json): recursively key-sorted objects by
+# Unicode code point, no insignificant whitespace, UTF-8 strings, integers
+# only within the IEEE-754 safe range (+/- (2**53 - 1)).
 
 require "digest"
 require "json"
 
 module Semalume
   module CanonicalJSON
+    MAX_SAFE_INTEGER = (2**53) - 1
+
     module_function
 
     def canonicalize(object)
@@ -53,6 +57,14 @@ module Semalume
           write_value(value, out)
         end
         out << "]"
+      when Integer
+        if object.abs > MAX_SAFE_INTEGER
+          raise ArgumentError,
+                "canonical JSON integers must be within the safe range (+/-#{MAX_SAFE_INTEGER}), got #{object}"
+        end
+        out << object.to_s
+      when Float
+        raise ArgumentError, "canonical JSON forbids floating-point numbers, got #{object}"
       else
         out << JSON.generate(object)
       end
