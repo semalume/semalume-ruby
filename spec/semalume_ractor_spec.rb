@@ -540,17 +540,21 @@ module SemalumeRactorSpec
     end
   end
 
-  def catalog_summary(vocabulary_path)
-    Dir.mktmpdir do |root|
-      _lang_dir, _build_dir = build_language_fixture(root, vocabulary_path,
-                                                    out_dir: File.join(root, "languages"))
-      write_theme_sources(root)
-      Semalume::Builder.build_themes(themes_dir: root, out_dir: root, vocabulary_path: vocabulary_path)
-      formatting_dir = write_formatting_sources(root)
-      Semalume::Builder.build_formatting(formatting_dir: formatting_dir, out_dir: formatting_dir)
-      FileUtils.cp(vocabulary_path, File.join(root, "vocabulary.json"))
+  def with_catalog_fixture(vocabulary_path, root: nil)
+    return Dir.mktmpdir { |tmp| with_catalog_fixture(vocabulary_path, root: tmp) { |catalog| yield catalog } } if root.nil?
 
-      catalog = Semalume::Catalog.new(data_dir: root)
+    _lang_dir, _build_dir = build_language_fixture(root, vocabulary_path,
+                                                  out_dir: File.join(root, "languages"))
+    write_theme_sources(root)
+    Semalume::Builder.build_themes(themes_dir: root, out_dir: root, vocabulary_path: vocabulary_path)
+    formatting_dir = write_formatting_sources(root)
+    Semalume::Builder.build_formatting(formatting_dir: formatting_dir, out_dir: formatting_dir)
+    FileUtils.cp(vocabulary_path, File.join(root, "vocabulary.json"))
+    yield Semalume::Catalog.new(data_dir: root)
+  end
+
+  def catalog_summary(vocabulary_path)
+    with_catalog_fixture(vocabulary_path) do |catalog|
       stream = catalog.tokenize("demo", "abc=123")
       runtime = catalog.runtime("demo")
       format_result = runtime.format("abc=123")
@@ -567,6 +571,36 @@ module SemalumeRactorSpec
         cst_complete: runtime.cst("abc=123").complete?
       }
     end
+  end
+
+  def catalog_snapshot(vocabulary_path)
+    # The snapshot keeps paths into its data directory, so the fixture root
+    # must outlive the builder block; register one-shot cleanup for it.
+    root = Dir.mktmpdir
+    at_exit { FileUtils.remove_entry(root) if File.directory?(root) }
+    with_catalog_fixture(vocabulary_path, root: root, &:shareable)
+  end
+
+  def catalog_shareable_summary(snapshot)
+    stream = snapshot.tokenize("demo", "abc=123")
+    runtime = snapshot.runtime("demo")
+    format_result = runtime.format("abc=123")
+    {
+      shareable: snapshot.shareable?,
+      language_ids: snapshot.language_ids,
+      resolved: snapshot.resolve_language("demo"),
+      roles: stream.tokens.map(&:role),
+      reconstructs: stream.reconstructs?("abc=123"),
+      cached_runtime: snapshot.runtime("demo").equal?(runtime),
+      css_has_prefix: snapshot.css(theme: "base").include?(".sl-"),
+      theme_kind: JSON.parse(snapshot.theme_json("base"))["kind"],
+      theme_file_resolved: JSON.parse(snapshot.theme_json("base.smlt.json"))["kind"],
+      formatting_kind: JSON.parse(snapshot.formatting_json("demo"))["kind"],
+      vocabulary_kind: JSON.parse(snapshot.vocabulary_json)["kind"],
+      format_kind: format_result.kind,
+      format_formatted: format_result.formatted,
+      cst_complete: runtime.cst("abc=123").complete?
+    }
   end
 
   def data_layer_summary
@@ -605,6 +639,7 @@ module SemalumeRactorSpec
     when :builder then builder_summary(*args)
     when :validators then validators_summary(*args)
     when :catalog then catalog_summary(*args)
+    when :catalog_shareable then catalog_shareable_summary(args.last)
     when :data_layer then data_layer_summary(*args)
     else raise ArgumentError, "unknown Ractor job: #{job.inspect}"
     end
@@ -682,6 +717,8 @@ baselines = {
   catalog: SemalumeRactorSpec.run_job(:catalog, [vocabulary_path]),
   data_layer: SemalumeRactorSpec.run_job(:data_layer, [])
 }
+snapshot = SemalumeRactorSpec.catalog_snapshot(vocabulary_path)
+snapshot_baseline = SemalumeRactorSpec.catalog_shareable_summary(snapshot)
 
 spec("runs the full native Runtime surface inside a Ractor") do
   result = SemalumeRactorSpec.evaluate_jobs([
@@ -824,6 +861,23 @@ spec("loads a compiled Catalog data directory and highlights inside a Ractor") d
   check(result[:formatting_kind] == "semalume.formatting", "catalog formatting inside Ractor")
   check(result[:format_kind] == "semalume.format-edits", "catalog formatting runtime inside Ractor")
   check(result[:cst_complete] == true, "catalog CST inside Ractor")
+end
+
+spec("publishes a shareable catalog snapshot usable from worker Ractors") do
+  check(snapshot_baseline[:shareable] == true, "snapshot is Ractor-shareable")
+  check(snapshot_baseline[:resolved] == "demo", "snapshot resolves language ids")
+  check(snapshot_baseline[:theme_file_resolved] == "semalume.theme",
+        "snapshot resolves .smlt.json suffixes in the main Ractor")
+  result = SemalumeRactorSpec.evaluate_jobs([[:catalog_shareable, [vocabulary_path, snapshot]]]).first
+  check(!result[:error], "Ractor error: #{result[:error]} #{result[:backtrace]}")
+  check(result == snapshot_baseline, "shared snapshot result matches main-thread baseline")
+  check(result[:shareable] == true, "snapshot shareable inside Ractor")
+  check(result[:theme_kind] == "semalume.theme", "snapshot theme_json inside Ractor")
+  check(result[:theme_file_resolved] == "semalume.theme", "snapshot resolves .smlt.json suffixes")
+  check(result[:vocabulary_kind] == "semalume.vocabulary", "snapshot vocabulary_json inside Ractor")
+  check(result[:css_has_prefix] == true, "snapshot scoped CSS inside Ractor")
+  check(result[:cached_runtime] == true, "snapshot runtime memoised per Ractor")
+  check(result[:format_kind] == "semalume.format-edits", "snapshot format runtime inside Ractor")
 end
 
 spec("runs the data-layer helpers and cache inside a Ractor") do
