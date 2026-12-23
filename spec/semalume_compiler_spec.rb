@@ -223,6 +223,40 @@ Dir.mktmpdir do |dir|
     rescue ArgumentError
       true
     end
+
+    cache_dir = File.join(dir, "build-cache")
+    cached_out = File.join(dir, "built-cached")
+    cached_results = Semalume::Builder.build_languages(
+      languages_dir: languages_dir, out_dir: cached_out, vocabulary_path: vocabulary_path,
+      cache_dir: cache_dir
+    )
+    raise "cached build results differ" unless cached_results == parallel_results
+    cache_entries = Dir.glob(File.join(cache_dir, "*", "*")).select { |path| File.directory?(path) }
+    raise "cache entries not written: #{cache_entries.inspect}" unless cache_entries.length == 2
+
+    demo_cache = cache_entries.find { |path| path.include?("/demo/") }
+    raise "demo cache entry missing" unless demo_cache
+    cached_result = JSON.parse(File.read(File.join(demo_cache, "result.json")))
+    cached_result["version"] = "9.9.9"
+    File.write(File.join(demo_cache, "result.json"), JSON.generate(cached_result) + "\n")
+    FileUtils.remove_entry(cached_out)
+    hit_results = Semalume::Builder.build_languages(
+      languages_dir: languages_dir, out_dir: cached_out, vocabulary_path: vocabulary_path,
+      cache_dir: cache_dir
+    )
+    raise "cache hit not used: #{hit_results.inspect}" unless hit_results["demo"]["version"] == "9.9.9"
+
+    demo2_smls = File.join(languages_dir, "demo2", "demo2.smls")
+    File.write(demo2_smls, File.read(demo2_smls) + "\n# cache key change\n")
+    invalidated = Semalume::Builder.build_languages(
+      languages_dir: languages_dir, out_dir: File.join(dir, "built-invalidated"),
+      vocabulary_path: vocabulary_path, cache_dir: cache_dir, jobs: 2
+    )
+    raise "changed source did not invalidate cache: #{invalidated.inspect}" unless
+      invalidated["demo2"]["version"] == "2.3.4"
+    raise "unchanged language lost cache hit" unless invalidated["demo"]["version"] == "9.9.9"
+    new_cache_entries = Dir.glob(File.join(cache_dir, "*", "*")).select { |path| File.directory?(path) }
+    raise "cache did not add a new content key: #{new_cache_entries.inspect}" unless new_cache_entries.length == 3
   end
 
   spec("compiles a delegating composition with no rule bindings") do
