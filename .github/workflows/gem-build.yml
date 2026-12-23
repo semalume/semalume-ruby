@@ -147,7 +147,7 @@ jobs:
         if: (inputs.version || '') != ''
         env:
           VERSION: ${{ inputs.version }}
-        run: ruby -e 'path = "lib/semalume/version.rb"; File.write(path, File.read(path).sub(/VERSION = "[^"]*"/, "VERSION = \"#{ENV["VERSION"]}\""))'
+        run: ruby -e 'path = "lib/semalume/version.rb"; File.write(path, File.read(path).sub(/SOURCE_VERSION = "[^"]*"/, "SOURCE_VERSION = \"#{ENV["VERSION"]}\""))'
 
       # Ruby 4.1 platform gems: rb_sys 0.9.130 pins rake-compiler-dock 1.12.0,
       # whose cross-rubies map and image have no Ruby 4.1. The rc2 dock image
@@ -212,7 +212,7 @@ jobs:
       - name: Set release version
         env:
           VERSION: ${{ inputs.version }}
-        run: ruby -e 'path = "lib/semalume/version.rb"; File.write(path, File.read(path).sub(/VERSION = "[^"]*"/, "VERSION = \"#{ENV["VERSION"]}\""))'
+        run: ruby -e 'path = "lib/semalume/version.rb"; File.write(path, File.read(path).sub(/SOURCE_VERSION = "[^"]*"/, "SOURCE_VERSION = \"#{ENV["VERSION"]}\""))'
 
       - name: Install build gems
         run: gem install --no-document rb_sys rake rake-compiler && gem install --no-document parsanol -v 1.8.20.7
@@ -270,7 +270,7 @@ jobs:
         if: (inputs.version || '') != ''
         env:
           VERSION: ${{ inputs.version }}
-        run: ruby -e 'path = "lib/semalume/version.rb"; File.write(path, File.read(path).sub(/VERSION = "[^"]*"/, "VERSION = \"#{ENV["VERSION"]}\""))'
+        run: ruby -e 'path = "lib/semalume/version.rb"; File.write(path, File.read(path).sub(/SOURCE_VERSION = "[^"]*"/, "SOURCE_VERSION = \"#{ENV["VERSION"]}\""))'
 
       - name: Build lib-only platform stub
         run: |
@@ -304,7 +304,7 @@ jobs:
         if: (inputs.version || '') != ''
         env:
           VERSION: ${{ inputs.version }}
-        run: ruby -e 'path = "lib/semalume/version.rb"; File.write(path, File.read(path).sub(/VERSION = "[^"]*"/, "VERSION = \"#{ENV["VERSION"]}\""))'
+        run: ruby -e 'path = "lib/semalume/version.rb"; File.write(path, File.read(path).sub(/SOURCE_VERSION = "[^"]*"/, "SOURCE_VERSION = \"#{ENV["VERSION"]}\""))'
 
       - name: Build source gem
         env:
