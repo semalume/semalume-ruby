@@ -77,10 +77,26 @@ def fixture_embedded_closure(id)
   Semalume::ArtifactVerify.embedded_closure(id, fixture_direct_embedded_map)
 end
 
+def language_file_bytes(id, role, version)
+  bytes = artifact_bytes(
+    {
+      "package" => "languages/#{id}/#{id}.package.json",
+      "grammar" => "languages/#{id}/#{id}.parg.json",
+      "semantics" => "languages/#{id}/#{id}.smls.json",
+    }.fetch(role)
+  )
+  return bytes unless role == "package"
+
+  value = JSON.parse(bytes)
+  return bytes if value["version"].nil? || value["version"] == version
+
+  JSON.pretty_generate(value.merge("version" => version)) + "\n"
+end
+
 def language_ref(id, version: "1.0.0")
-  package = artifact_bytes("languages/#{id}/#{id}.package.json")
-  grammar = artifact_bytes("languages/#{id}/#{id}.parg.json")
-  semantics = artifact_bytes("languages/#{id}/#{id}.smls.json")
+  package = language_file_bytes(id, "package", version)
+  grammar = language_file_bytes(id, "grammar", version)
+  semantics = language_file_bytes(id, "semantics", version)
   grammar_value = JSON.parse(grammar)
   semantics_value = JSON.parse(semantics)
   grammar_checksum = Semalume::CanonicalJSON.checksum(grammar_value, excluded: %w[checksum byte_checksum])
@@ -190,7 +206,7 @@ def registry_ref(dir, kind, id, version: "1.0.0")
         when "formatting" then formatting_ref(id, version: version)
         end
   ref["files"].each do |role, relative|
-    bytes = artifact_bytes(relative)
+    bytes = kind == "language" ? language_file_bytes(id, role, version) : artifact_bytes(relative)
     hex = Digest::SHA256.hexdigest(bytes)
     basename = File.basename(relative)
     blob_rel = "objects/sha256/#{hex}/#{basename}"
