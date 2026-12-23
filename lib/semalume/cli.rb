@@ -63,6 +63,10 @@ module Semalume
         @stderr.write(USAGE)
         64
       end
+    rescue OptionParser::ParseError => e
+      @stderr.puts "error: #{e.message}"
+      @stderr.write(USAGE)
+      64
     end
 
     private
@@ -119,8 +123,14 @@ module Semalume
 
     def compile(argv)
       opts, path = options(argv)
-      return 64 unless path
-      return 64 unless File.file?(path)
+      unless path
+        @stderr.puts "error: missing source path"
+        return 64
+      end
+      unless File.file?(path)
+        @stderr.puts "error: source not found: #{path}"
+        return 64
+      end
 
       case path
       when /\.smls\z/
@@ -165,8 +175,14 @@ module Semalume
 
     def lint(argv)
       opts, path = options(argv)
-      return 64 unless path
-      return 64 unless File.file?(path)
+      unless path
+        @stderr.puts "error: missing source path"
+        return 64
+      end
+      unless File.file?(path)
+        @stderr.puts "error: source not found: #{path}"
+        return 64
+      end
 
       case path
       when /\.smls\z/
@@ -206,7 +222,9 @@ module Semalume
       errors = []
       errors << "kind #{envelope["kind"].inspect} != #{expected_kind.inspect}" unless envelope["kind"] == expected_kind
       errors << "schema_version #{envelope["schema_version"].inspect}" unless envelope["schema_version"] == "1.0.0"
-      if envelope.key?("checksum")
+      if envelope["checksum"].to_s.empty?
+        errors << "missing checksum"
+      else
         computed = CanonicalJSON.checksum(envelope, excluded: %w[checksum byte_checksum])
         errors << "checksum mismatch" unless envelope["checksum"] == computed
       end
@@ -217,6 +235,10 @@ module Semalume
 
     def validate_language_dir(dir, opts)
       return 64 unless require_vocabulary(opts)
+      unless Dir.exist?(dir)
+        @stderr.puts "error: language directory not found: #{dir}"
+        return 64
+      end
 
       result = LanguageValidator.new(dir, vocabulary_path: opts[:vocabulary], build_dir: opts[:build_dir]).validate
       report(result)
@@ -226,6 +248,10 @@ module Semalume
 
     def validate_languages_dir(root, opts)
       return 64 unless require_vocabulary(opts)
+      unless Dir.exist?(root)
+        @stderr.puts "error: languages directory not found: #{root}"
+        return 64
+      end
 
       ids = Dir.children(root).sort.select { |id| File.file?(File.join(root, id, "manifest.json")) }
       failed = 0
@@ -276,8 +302,14 @@ module Semalume
       return validate_languages_dir(opts[:languages_dir], opts) if opts[:languages_dir]
       return validate_language_dir(opts[:language_dir], opts) if opts[:language_dir]
       return validate_artifact(opts) if opts[:classification]
-      return 64 unless path
-      return 64 unless File.exist?(path)
+      unless path
+        @stderr.puts "error: missing package or language path"
+        return 64
+      end
+      unless File.exist?(path)
+        @stderr.puts "error: path not found: #{path}"
+        return 64
+      end
 
       if File.directory?(path)
         return validate_language_dir(path, opts)
@@ -317,6 +349,14 @@ module Semalume
         o.on("--only WHAT") { |value| opts[:only] = value }
       end
       parser.parse!(argv)
+      unless %w[all languages formatting themes].include?(opts[:only])
+        @stderr.puts "error: --only must be one of all, languages, formatting, themes"
+        return 64
+      end
+      unless argv.empty?
+        @stderr.puts "error: unexpected arguments: #{argv.join(" ")}"
+        return 64
+      end
       roots = File.expand_path(opts[:roots])
       vocabulary_path = File.expand_path(opts[:vocabulary], roots)
       built = {}

@@ -25,6 +25,14 @@ module Semalume
       if require_checksum && (hash["checksum"].nil? || hash["checksum"].to_s.empty?)
         raise DataError, "#{context}: missing required field `checksum`"
       end
+      unless hash["embedded"].nil? || hash["embedded"].is_a?(Array)
+        raise DataError, "#{context}: `embedded` must be an array"
+      end
+      %w[files file_sha256 urls].each do |field|
+        unless hash[field].nil? || hash[field].is_a?(Hash)
+          raise DataError, "#{context}: `#{field}` must be an object"
+        end
+      end
 
       new(hash)
     end

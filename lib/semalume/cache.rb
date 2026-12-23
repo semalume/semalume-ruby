@@ -918,7 +918,13 @@ module Semalume
     end
 
     def normalize_relative(path)
-      path.to_s.sub(%r{\A\./}, "")
+      value = path.to_s.sub(%r{\A\./}, "")
+      segments = value.split("/")
+      if value.empty? || value.start_with?("/") || value.include?("\\") ||
+         segments.any? { |segment| segment.empty? || segment == "." || segment == ".." }
+        raise DataError, "invalid relative path: #{path.inspect}"
+      end
+      value
     end
   end
 end
