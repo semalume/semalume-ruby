@@ -23,12 +23,13 @@ module Semalume
       @language = language || JSON.parse(classification_json)["language"]
       @entry = entry
       embedded_payload = embedded.empty? ? nil : JSON.generate(embedded)
-      @native = SemalumeNative::Runtime.new(grammar_json, classification_json, @language,
-                                            embedded_payload)
+      @native = native_call do
+        SemalumeNative::Runtime.new(grammar_json, classification_json, @language, embedded_payload)
+      end
     end
 
     def tokenize_json(input, entry: nil)
-      @native.tokenize_json(input, entry || @entry)
+      native_call { @native.tokenize_json(input, entry || @entry) }
     end
 
     def tokenize(input, entry: nil)
@@ -37,7 +38,7 @@ module Semalume
     end
 
     def semantic_stream_json(input, entry: nil)
-      @native.semantic_stream_json(input, entry || @entry)
+      native_call { @native.semantic_stream_json(input, entry || @entry) }
     end
 
     def semantic_stream(input, entry: nil)
@@ -45,16 +46,20 @@ module Semalume
     end
 
     def render_html(input, theme_json:, entry: nil)
-      @native.render_html(input, theme_json, entry || @entry)
+      native_call { @native.render_html(input, theme_json, entry || @entry) }
     end
 
     def render_ansi(input, theme_json:, vocabulary_json:, mode: "truecolor", entry: nil,
                     profile_json: nil)
-      @native.render_ansi(input, theme_json, vocabulary_json, mode, entry || @entry, profile_json)
+      native_call do
+        @native.render_ansi(input, theme_json, vocabulary_json, mode, entry || @entry, profile_json)
+      end
     end
 
     def present_json(input, theme_json:, vocabulary_json:, profile_json: nil, entry: nil)
-      @native.present_json(input, theme_json, vocabulary_json, profile_json, entry || @entry)
+      native_call do
+        @native.present_json(input, theme_json, vocabulary_json, profile_json, entry || @entry)
+      end
     end
 
     def present(input, theme_json:, vocabulary_json:, profile_json: nil, entry: nil)
@@ -64,23 +69,31 @@ module Semalume
     end
 
     def render_latex(input, theme_json:, vocabulary_json:, profile_json: nil, entry: nil)
-      @native.render_latex(input, theme_json, vocabulary_json, profile_json, entry || @entry)
+      native_call do
+        @native.render_latex(input, theme_json, vocabulary_json, profile_json, entry || @entry)
+      end
     end
 
     def render_pdf(input, theme_json:, vocabulary_json:, profile_json: nil, entry: nil)
-      @native.render_pdf(input, theme_json, vocabulary_json, profile_json, entry || @entry)
+      native_call do
+        @native.render_pdf(input, theme_json, vocabulary_json, profile_json, entry || @entry)
+      end
     end
 
     def render_docx(input, theme_json:, vocabulary_json:, profile_json: nil, entry: nil)
-      @native.render_docx(input, theme_json, vocabulary_json, profile_json, entry || @entry)
+      native_call do
+        @native.render_docx(input, theme_json, vocabulary_json, profile_json, entry || @entry)
+      end
     end
 
     def render_docx_xml(input, theme_json:, vocabulary_json:, profile_json: nil, entry: nil)
-      @native.render_docx_xml(input, theme_json, vocabulary_json, profile_json, entry || @entry)
+      native_call do
+        @native.render_docx_xml(input, theme_json, vocabulary_json, profile_json, entry || @entry)
+      end
     end
 
     def semantic_tokens_json(input, encoding: "utf-16", entry: nil)
-      @native.semantic_tokens_json(input, encoding, entry || @entry)
+      native_call { @native.semantic_tokens_json(input, encoding, entry || @entry) }
     end
 
     def semantic_tokens(input, encoding: "utf-16", entry: nil)
@@ -88,7 +101,7 @@ module Semalume
     end
 
     def editor_tokens_json(input, encoding: "utf-16", entry: nil)
-      @native.editor_tokens_json(input, encoding, entry || @entry)
+      native_call { @native.editor_tokens_json(input, encoding, entry || @entry) }
     end
 
     def editor_tokens(input, encoding: "utf-16", entry: nil)
@@ -97,7 +110,9 @@ module Semalume
 
     def format_json(input, model_json: nil, mode: "full", start: nil, range_end: nil,
                     offset: nil, typed: nil, entry: nil)
-      @native.format_json(input, model_json, mode, start, range_end, offset, typed, entry || @entry)
+      native_call do
+        @native.format_json(input, model_json, mode, start, range_end, offset, typed, entry || @entry)
+      end
     end
 
     def format(input, model_json: nil, mode: "full", start: nil, range_end: nil,
@@ -108,7 +123,7 @@ module Semalume
     end
 
     def cst_json(input, entry: nil)
-      @native.cst_json(input, entry || @entry)
+      native_call { @native.cst_json(input, entry || @entry) }
     end
 
     def cst(input, entry: nil)
@@ -116,7 +131,22 @@ module Semalume
     end
 
     def self.render_css(theme_json:, vocabulary_json:, profile_json: nil)
-      SemalumeNative.render_css(theme_json, vocabulary_json, profile_json)
+      native_call { SemalumeNative.render_css(theme_json, vocabulary_json, profile_json) }
+    end
+
+    def self.native_call
+      yield
+    rescue RuntimeError => e
+      translated = EngineErrors.translate(e)
+      raise translated if translated
+
+      raise
+    end
+
+    private
+
+    def native_call(&block)
+      self.class.native_call(&block)
     end
   end
 end
