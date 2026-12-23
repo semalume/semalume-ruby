@@ -48,7 +48,7 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/semalume/grammars.git "$RUNNER_TEMP/semalume-src/grammars"
           git clone --depth 1 https://github.com/semalume/themes.git "$RUNNER_TEMP/semalume-src/themes"
-          gem install parsanol --no-document
+          gem install parsanol --no-document -v 1.8.20.7
           ruby "$RUNNER_TEMP/semalume-src/grammars/tools/parsanol_sync.rb" \
             --root "$RUNNER_TEMP/semalume-src/grammars" \
             --fetch-pin "$RUNNER_TEMP/parsanol-grammars" --materialize --check
