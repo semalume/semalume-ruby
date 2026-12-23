@@ -81,6 +81,10 @@ jobs:
         working-directory: semalume-ruby
         run: ruby spec/semalume_cli_spec.rb
 
+      - name: Canonical JSON conformance specs
+        working-directory: semalume-ruby
+        run: ruby spec/semalume_canonical_spec.rb
+
   ractor:
     runs-on: ubuntu-latest
     strategy:
