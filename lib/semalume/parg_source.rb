@@ -152,18 +152,10 @@ module Semalume
         node
       end
 
-      def compile(path)
-        expanded = File.expand_path(path)
-        raise Error, "grammar source not found: #{expanded}" unless File.file?(expanded)
-
-        stamp = [File.mtime(expanded), File.size(expanded)]
-        cache = Thread.current[:semalume_parg_source_cache] ||= {}
-        cached = cache[expanded]
-        return cached[1] if cached && cached[0] == stamp
-
-        compiled = new(expanded)
-        cache[expanded] = [stamp, compiled]
-        compiled
+      # The module-level facade delegates to the per-Ractor default Context;
+      # pass `context:` explicitly to use a specific Context.
+      def compile(path, context: Semalume::Context.current)
+        context.compile_parg(path)
       end
     end
 

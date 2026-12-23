@@ -16,17 +16,10 @@ module Semalume
       vocabulary
     end
 
-    def self.load(path)
-      expanded = File.expand_path(path)
-      stat = File.stat(expanded)
-      stamp = [stat.mtime, stat.size]
-      cache = Thread.current[:semalume_vocabulary_cache] ||= {}
-      cached = cache[expanded]
-      return cached[1] if cached && cached[0] == stamp
-
-      vocabulary = new(JSON.parse(File.read(expanded)), path: path)
-      cache[expanded] = [stamp, vocabulary]
-      vocabulary
+    # The module-level facade delegates to the per-Ractor default Context;
+    # pass `context:` explicitly to use a specific Context.
+    def self.load(path, context: Semalume::Context.current)
+      context.vocabulary(path)
     end
 
     def initialize(data, path: nil)

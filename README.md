@@ -274,24 +274,39 @@ Ractor.new(set) { |set| set.tokenize('{"a": 1}') }
 `Semalume::ArtifactSet.publish(...)` builds the same global read-only set directly from
 grammar/classification (plus optional theme/vocabulary) packages.
 
-The split is named in code. `Semalume::Context` bundles published global content (a
-`Catalog::Shareable` or an `ArtifactSet`) and provides the Ractor-local services over it
-(`tokenize`, `runtime`, `css`, `theme_json`, `vocabulary_json`): the context object is
-shareable, its runtimes never are. `Semalume::Global` publishes global read-only content
-under a name from the main Ractor, and workers read it back by name — constants are the
-only state non-main Ractors may read:
+`Semalume::Context` encloses every piece of mutable operating state — the catalog, the
+vocabulary cache, the PARG compile cache and the native runtimes — in an explicit per-Ractor
+object. `Context.new(...)` is complete on its own and runs inside any Ractor with no setup
+step; `Semalume.context` is the per-Ractor default used by the module-level facade
+(`Semalume::Vocabulary.load(path, context:)`, `Semalume::PargSource.compile(path, context:)`),
+so main-Ractor state never leaks into workers:
 
 ```ruby
-context = Semalume::Context.for_language(snapshot.artifact_set("json", theme: "github"))
-Semalume::Global.publish("docs", context)
+ctx = Semalume::Context.new(data_dir: "build/artifacts")
+ctx.catalog.tokenize("json", '{"a": 1}')
+ctx.vocabulary(vocabulary_path)
+ctx.compile_parg(grammar_path)
+
+Ractor.new(data_dir) { |dir| Semalume::Context.new(data_dir: dir).catalog.tokenize("json", "{}") }
+```
+
+Global read-only content is shared separately, never through a Context. `Semalume::Global`
+publishes it under a name from the main Ractor (deep-frozen into a constant — the only state
+non-main Ractors may read) and workers read it back by name; `Catalog::Shareable` snapshots,
+`ArtifactSet`s and `Vocabulary.publish(path)` are the publishable global objects:
+
+```ruby
+Semalume::Global.publish("docs", snapshot.artifact_set("json", theme: "github"))
 Semalume::Global.publish("vocabulary", Semalume::Vocabulary.publish(vocabulary_path))
 
 Ractor.new { Semalume::Global.fetch("docs").tokenize('{"a": 1}') }
 ```
 
-When a single mutable catalog must serve many workers, keep it in the main Ractor as a
-service and dispatch tokenize/format requests through a Ractor queue; mutable catalogs,
-caches and data-layer clients (filesystem, network) are context and are never shared. The
+A `Context` may also wrap one of those shareable objects (`Context.new(artifact_set)`) to
+expose the read-only services (`tokenize`, `runtime`, `css`, `theme_json`, `vocabulary_json`)
+alongside its owned state. When a single mutable catalog must serve many workers, keep it in
+the main Ractor as a service and dispatch tokenize/format requests through a Ractor queue;
+mutable catalogs, caches and data-layer clients are context and are never shared. The
 `semalume` CLI uses Ruby's OptionParser and is intended for the main Ractor.
 Run the Ractor specs with:
 

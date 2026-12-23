@@ -581,25 +581,39 @@ module SemalumeRactorSpec
     with_catalog_fixture(vocabulary_path, root: root, &:shareable)
   end
 
-  def context_summary(context, fetch_name)
-    stream = context.tokenize("abc=123")
-    runtime = context.runtime
-    published = Semalume::Global.fetch(fetch_name)
-    vocabulary = Semalume::Global.fetch("spec_vocabulary")
+  def context_fixture_directory(vocabulary_path)
+    root = Dir.mktmpdir
+    at_exit { FileUtils.remove_entry(root) if File.directory?(root) }
+    with_catalog_fixture(vocabulary_path, root: root) { |catalog| catalog }
+    root
+  end
+
+  # Public API inside a worker with no setup/publish step: the per-Ractor
+  # default Context owns the catalog, vocabulary cache, PARG cache and
+  # runtimes; main-Ractor context state must not leak in.
+  def context_enclosure_summary(data_dir, vocabulary_path, parg_path, foreign_context_id)
+    context = Semalume::Context.new(data_dir: data_dir)
+    catalog = context.catalog
+    stream = catalog.tokenize("demo", "abc=123")
+    vocabulary = Semalume::Vocabulary.load(vocabulary_path, context: context)
+    compiled = Semalume::PargSource.compile(parg_path, context: context)
+    default = Semalume.context
+    shared = Semalume::Global.fetch("spec_artifact_set")
     {
-      shareable: context.shareable?,
-      language_ids: context.language_ids,
-      resolved: context.resolve_language("demo"),
+      default_context_created: !default.equal?(context),
+      foreign_context_leak: default.object_id == foreign_context_id,
+      context_reused: context.catalog.equal?(catalog),
+      vocabulary_cached: context.vocabulary(vocabulary_path).equal?(vocabulary),
+      parg_cached: context.compile_parg(parg_path).equal?(compiled),
+      language_ids: catalog.language_ids,
       roles: stream.tokens.map(&:role),
       reconstructs: stream.reconstructs?("abc=123"),
-      cached_runtime: context.runtime.equal?(runtime),
-      css_has_prefix: context.css(scope: "sourcecode").include?("sourcecode "),
-      format_kind: runtime.format("abc=123").kind,
-      cst_complete: runtime.cst("abc=123").complete?,
-      global_fetched: published.equal?(context),
-      global_shareable: published.shareable?,
-      vocabulary_shareable: vocabulary.shareable?,
-      vocabulary_role: vocabulary.role?("entity.name.variable")
+      cached_runtime: catalog.runtime("demo").equal?(catalog.runtime("demo")),
+      vocabulary_role: vocabulary.role?("entity.name.variable"),
+      envelope_grammar: compiled.envelope["grammar"],
+      shared_artifact_roles: shared.tokenize("abc=123").tokens.map(&:role),
+      facade_vocabulary_cached: Semalume::Vocabulary.load(vocabulary_path)
+                                   .equal?(Semalume::Vocabulary.load(vocabulary_path))
     }
   end
 
@@ -682,7 +696,7 @@ module SemalumeRactorSpec
     when :catalog then catalog_summary(*args)
     when :catalog_shareable then catalog_shareable_summary(args.last)
     when :artifact_set then artifact_set_summary(args.last)
-    when :context then context_summary(args.last, "spec_context")
+    when :context then context_enclosure_summary(*args)
     when :data_layer then data_layer_summary(*args)
     else raise ArgumentError, "unknown Ractor job: #{job.inspect}"
     end
@@ -764,10 +778,14 @@ snapshot = SemalumeRactorSpec.catalog_snapshot(vocabulary_path)
 snapshot_baseline = SemalumeRactorSpec.catalog_shareable_summary(snapshot)
 artifact_set = snapshot.artifact_set("demo", theme: "base")
 artifact_set_baseline = SemalumeRactorSpec.artifact_set_summary(artifact_set)
-context = Semalume::Context.for_language(artifact_set)
-Semalume::Global.publish("spec_context", context)
+Semalume::Global.publish("spec_artifact_set", artifact_set)
 Semalume::Global.publish("spec_vocabulary", Semalume::Vocabulary.publish(vocabulary_path))
-context_baseline = SemalumeRactorSpec.context_summary(context, "spec_context")
+context_dir = SemalumeRactorSpec.context_fixture_directory(vocabulary_path)
+context_parg = File.join(context_dir, "languages", "demo", "demo.parg")
+main_context_id = Semalume.context.object_id
+context_baseline = SemalumeRactorSpec.context_enclosure_summary(
+  context_dir, vocabulary_path, context_parg, 0
+)
 
 spec("runs the full native Runtime surface inside a Ractor") do
   result = SemalumeRactorSpec.evaluate_jobs([
@@ -945,19 +963,24 @@ spec("publishes a shareable ArtifactSet with Ractor-local runtime context") do
   check(result[:cst_complete] == true, "artifact set CST inside Ractor")
 end
 
-spec("publishes a Context and its global content for worker Ractors") do
-  check(context_baseline[:shareable] == true, "context is Ractor-shareable")
-  check(context_baseline[:language_ids] == ["demo"], "context language ids")
-  check(context_baseline[:global_fetched] == true, "context published through Global")
-  check(context_baseline[:vocabulary_shareable] == true, "published vocabulary is shareable")
-  result = SemalumeRactorSpec.evaluate_jobs([[:context, [context]]]).first
+spec("runs the public Context API inside a worker Ractor with no setup") do
+  check(context_baseline[:default_context_created] == true, "explicit context distinct from default")
+  check(context_baseline[:foreign_context_leak] == false, "no foreign context leak in main baseline")
+  check(context_baseline[:context_reused] == true, "context memoises its catalog")
+  check(context_baseline[:vocabulary_cached] == true, "context caches vocabulary instances")
+  check(context_baseline[:parg_cached] == true, "context caches PARG compiles")
+  check(context_baseline[:envelope_grammar] == "SpecDemo", "PARG envelope compiled")
+  result = SemalumeRactorSpec.evaluate_jobs(
+    [[:context, [context_dir, vocabulary_path, context_parg, main_context_id]]]
+  ).first
   check(!result[:error], "Ractor error: #{result[:error]} #{result[:backtrace]}")
-  check(result == context_baseline, "context result matches main-thread baseline")
-  check(result[:global_fetched] == true, "worker reads published context by name")
-  check(result[:global_shareable] == true, "published context shareable inside Ractor")
-  check(result[:vocabulary_role] == true, "worker reads published vocabulary")
-  check(result[:css_has_prefix] == true, "context scoped CSS inside Ractor")
-  check(result[:cached_runtime] == true, "context runtime memoised per Ractor")
+  check(result == context_baseline, "context enclosure result matches main-thread baseline")
+  check(result[:foreign_context_leak] == false, "worker default context does not inherit main-Ractor state")
+  check(result[:default_context_created] == true, "worker default context is Ractor-local")
+  check(result[:cached_runtime] == true, "context runtime memoised inside Ractor")
+  check(result[:shared_artifact_roles] == context_baseline[:roles],
+        "published global artifact set tokenizes identically inside Ractor")
+  check(result[:facade_vocabulary_cached] == true, "module facade delegates to the per-Ractor default Context")
 end
 
 spec("runs the data-layer helpers and cache inside a Ractor") do
