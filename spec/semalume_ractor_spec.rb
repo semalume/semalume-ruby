@@ -581,6 +581,25 @@ module SemalumeRactorSpec
     with_catalog_fixture(vocabulary_path, root: root, &:shareable)
   end
 
+  def artifact_set_summary(set)
+    stream = set.tokenize("abc=123")
+    runtime = set.runtime
+    format_result = runtime.format("abc=123")
+    {
+      shareable: set.shareable?,
+      language: set.language,
+      roles: stream.tokens.map(&:role),
+      reconstructs: stream.reconstructs?("abc=123"),
+      cached_runtime: set.runtime.equal?(runtime),
+      css_has_prefix: set.css(scope: "sourcecode").include?("sourcecode "),
+      theme_present: !set.theme_json.nil?,
+      vocabulary_present: !set.vocabulary_json.nil?,
+      format_kind: format_result.kind,
+      format_formatted: format_result.formatted,
+      cst_complete: runtime.cst("abc=123").complete?
+    }
+  end
+
   def catalog_shareable_summary(snapshot)
     stream = snapshot.tokenize("demo", "abc=123")
     runtime = snapshot.runtime("demo")
@@ -640,6 +659,7 @@ module SemalumeRactorSpec
     when :validators then validators_summary(*args)
     when :catalog then catalog_summary(*args)
     when :catalog_shareable then catalog_shareable_summary(args.last)
+    when :artifact_set then artifact_set_summary(args.last)
     when :data_layer then data_layer_summary(*args)
     else raise ArgumentError, "unknown Ractor job: #{job.inspect}"
     end
@@ -719,6 +739,8 @@ baselines = {
 }
 snapshot = SemalumeRactorSpec.catalog_snapshot(vocabulary_path)
 snapshot_baseline = SemalumeRactorSpec.catalog_shareable_summary(snapshot)
+artifact_set = snapshot.artifact_set("demo", theme: "base")
+artifact_set_baseline = SemalumeRactorSpec.artifact_set_summary(artifact_set)
 
 spec("runs the full native Runtime surface inside a Ractor") do
   result = SemalumeRactorSpec.evaluate_jobs([
@@ -878,6 +900,22 @@ spec("publishes a shareable catalog snapshot usable from worker Ractors") do
   check(result[:css_has_prefix] == true, "snapshot scoped CSS inside Ractor")
   check(result[:cached_runtime] == true, "snapshot runtime memoised per Ractor")
   check(result[:format_kind] == "semalume.format-edits", "snapshot format runtime inside Ractor")
+end
+
+spec("publishes a shareable ArtifactSet with Ractor-local runtime context") do
+  check(artifact_set_baseline[:shareable] == true, "artifact set is Ractor-shareable")
+  check(artifact_set_baseline[:language] == "demo", "artifact set language")
+  check(artifact_set_baseline[:theme_present] == true, "artifact set carries the theme package")
+  check(artifact_set_baseline[:vocabulary_present] == true, "artifact set carries the vocabulary")
+  result = SemalumeRactorSpec.evaluate_jobs([[:artifact_set, [vocabulary_path, artifact_set]]]).first
+  check(!result[:error], "Ractor error: #{result[:error]} #{result[:backtrace]}")
+  check(result == artifact_set_baseline, "artifact set result matches main-thread baseline")
+  check(result[:shareable] == true, "artifact set shareable inside Ractor")
+  check(result[:roles].include?("entity.name.variable"), "artifact set tokenizes inside Ractor")
+  check(result[:css_has_prefix] == true, "artifact set scoped CSS inside Ractor")
+  check(result[:cached_runtime] == true, "artifact set runtime memoised per Ractor")
+  check(result[:format_kind] == "semalume.format-edits", "artifact set format runtime inside Ractor")
+  check(result[:cst_complete] == true, "artifact set CST inside Ractor")
 end
 
 spec("runs the data-layer helpers and cache inside a Ractor") do
