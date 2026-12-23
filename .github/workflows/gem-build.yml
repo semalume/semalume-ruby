@@ -495,6 +495,7 @@ jobs:
     permissions:
       contents: write
       id-token: write
+      attestations: write
     env:
       VERSION: ${{ inputs.version }}
     steps:
@@ -521,6 +522,29 @@ jobs:
 
       - name: List built gems
         run: ls -la pkg/
+
+      - name: Export dependency-graph SBOM
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/${GITHUB_REPOSITORY}/dependency-graph/sbom" --jq .sbom > "$RUNNER_TEMP/sbom.spdx.json" 2>/dev/null; then
+            cp "$RUNNER_TEMP/sbom.spdx.json" pkg/semalume-ruby.spdx.json
+            echo "exported pkg/semalume-ruby.spdx.json"
+          else
+            echo "::notice::dependency-graph SBOM is unavailable for this repository"
+          fi
+
+      - name: Generate release checksums
+        run: |
+          set -euo pipefail
+          (cd pkg && sha256sum *.gem > SHA256SUMS)
+          cat pkg/SHA256SUMS
+
+      - name: Attest gem artifacts
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: pkg/*.gem
 
       - name: Configure RubyGems credentials (Trusted Publishing)
         uses: rubygems/configure-rubygems-credentials@main
@@ -549,8 +573,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          assets=(pkg/*.gem pkg/SHA256SUMS)
+          if [ -f pkg/semalume-ruby.spdx.json ]; then assets+=(pkg/semalume-ruby.spdx.json); fi
           if [ "${{ inputs.draft }}" = "true" ]; then
-            gh release create "v${VERSION}" pkg/*.gem --draft --title "v${VERSION}" --notes "Precompiled platform release ${VERSION}"
+            gh release create "v${VERSION}" "${assets[@]}" --draft --title "v${VERSION}" --notes "Precompiled platform release ${VERSION}"
           else
-            gh release create "v${VERSION}" pkg/*.gem --title "v${VERSION}" --notes "Precompiled platform release ${VERSION}"
+            gh release create "v${VERSION}" "${assets[@]}" --title "v${VERSION}" --notes "Precompiled platform release ${VERSION}"
           fi
