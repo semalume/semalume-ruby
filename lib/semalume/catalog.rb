@@ -14,6 +14,204 @@ module Semalume
     Language = Struct.new(:id, :title, :aliases, :filenames, :mimetypes, :entries,
                           :default_entry, :directory, keyword_init: true)
 
+    # Immutable, Ractor-shareable snapshot of a Catalog's resolved data.
+    #
+    # `Catalog#shareable` builds it in the main Ractor: language entries,
+    # theme/formatting paths and the vocabulary are materialised eagerly and
+    # deep-frozen, so worker Ractors can receive the snapshot and resolve
+    # themes, vocabulary and languages without touching lazy instance
+    # variables. Native runtimes hold parser state and cannot be shared, so
+    # each Ractor builds and caches its own runtime from the snapshot's
+    # language data.
+    #
+    # When a single mutable catalog must serve many workers instead, run that
+    # catalog in the main Ractor as a service and dispatch tokenize/format
+    # requests through a Ractor queue, rather than sharing the object.
+    class Shareable
+      attr_reader :data_dir, :vocabulary_json
+
+      def initialize(data_dir:, languages:, theme_paths:, formatting_paths:,
+                     vocabulary_json:)
+        @data_dir = data_dir
+        @languages = languages
+        @theme_paths = theme_paths
+        @formatting_paths = formatting_paths
+        @vocabulary_json = vocabulary_json
+        Ractor.make_shareable(self) if defined?(Ractor)
+      end
+
+      def shareable?
+        !defined?(Ractor) || Ractor.shareable?(self)
+      end
+
+      def language_ids
+        @languages.keys.sort
+      end
+
+      def resolve_language(name)
+        key = name.to_s.strip
+        return nil if key.empty?
+        return key if @languages.key?(key)
+
+        lower = key.downcase
+        entry = @languages.values.find { |language| language.id.downcase == lower }
+        return entry.id if entry
+
+        entry = @languages.values.find do |language|
+          language.aliases.any? { |item| item.downcase == lower }
+        end
+        return entry.id if entry
+
+        filename = filename_key(key)
+        entry = @languages.values.find do |language|
+          language.filenames.any? do |item|
+            candidate = item.downcase
+            candidate == filename || candidate == lower
+          end
+        end
+        return entry.id if entry
+
+        entry = @languages.values.find do |language|
+          language.mimetypes.any? { |item| item.downcase == lower }
+        end
+        entry&.id
+      end
+
+      alias find_language resolve_language
+
+      def language_info(name_or_id)
+        id = resolve_language(name_or_id) || name_or_id.to_s
+        @languages[id]
+      end
+
+      def theme_path(name_or_path)
+        key = name_or_path.to_s
+        return key if File.file?(key)
+
+        path = @theme_paths[key]
+        return path if path
+        return @theme_paths[key.delete_suffix(".smlt.json")] if key.end_with?(".smlt.json")
+
+        nil
+      end
+
+      def theme_json(name_or_path)
+        path = theme_path(name_or_path)
+        raise ArgumentError, "unknown Semalume theme: #{name_or_path.inspect}" unless path
+
+        File.read(path)
+      end
+
+      def formatting_path(name_or_path)
+        key = name_or_path.to_s
+        return key if File.file?(key)
+
+        path = @formatting_paths[key]
+        return path if path
+        return @formatting_paths[key.delete_suffix(".smlf.json")] if key.end_with?(".smlf.json")
+
+        nil
+      end
+
+      def formatting_json(name_or_path)
+        path = formatting_path(name_or_path)
+        raise ArgumentError, "unknown Semalume formatting package: #{name_or_path.inspect}" unless path
+
+        File.read(path)
+      end
+
+      # CSS for a compiled theme package, optionally scoped (e.g. "sourcecode").
+      def css(theme:, scope: nil)
+        un_scope = Semalume::Runtime.render_css(theme_json: theme_json(theme),
+                                                vocabulary_json: vocabulary_json)
+        scope ? scope_css(un_scope, scope) : un_scope
+      end
+
+      # Runtimes are per-Ractor: native parser state cannot be shared.
+      def runtime(name_or_id)
+        id = resolve_language(name_or_id)
+        raise ArgumentError, "unknown Semalume language: #{name_or_id.inspect}" unless id
+
+        runtimes = Thread.current[:semalume_shareable_catalog_runtimes] ||= {}
+        runtimes[[object_id, id]] ||= build_runtime(id)
+      end
+
+      def tokenize(name_or_id, input, entry: nil)
+        runtime(name_or_id).tokenize(input, entry: entry)
+      end
+
+      private
+
+      def build_runtime(id)
+        info = @languages.fetch(id)
+        embedded = embedded_closure(id).map do |nested_id|
+          nested = @languages[nested_id]
+          next unless nested
+
+          {
+            "language" => nested_id,
+            "grammar_json" => File.read(File.join(nested.directory, "#{nested_id}.parg.json")),
+            "classification_json" => File.read(File.join(nested.directory, "#{nested_id}.smls.json"))
+          }
+        end.compact
+        Semalume::Runtime.new(
+          grammar_json: File.read(File.join(info.directory, "#{id}.parg.json")),
+          classification_json: File.read(File.join(info.directory, "#{id}.smls.json")),
+          language: id,
+          entry: info.default_entry,
+          embedded: embedded
+        )
+      end
+
+      def embedded_closure(id, seen = {})
+        return [] if seen[id]
+
+        seen[id] = true
+        info = @languages[id]
+        return [] unless info
+
+        semantics_path = File.join(info.directory, "#{id}.smls.json")
+        return [] unless File.file?(semantics_path)
+
+        artifact = JSON.parse(File.read(semantics_path))
+        out = []
+        ArtifactVerify.direct_embedded_languages(artifact).each do |nested|
+          next if seen[nested]
+
+          out << nested
+          out.concat(embedded_closure(nested, seen))
+        end
+        out
+      end
+
+      def filename_key(key)
+        lower = key.downcase
+        return lower if lower.start_with?("*.", ".") || lower.include?("*")
+
+        "*.#{lower}"
+      end
+
+      def scope_css(css, scope)
+        prefix = scope.to_s.strip
+        return css if prefix.empty?
+
+        css.lines.map do |line|
+          brace = line.index("{")
+          next line unless brace && line.start_with?(".")
+
+          selectors = line[0...brace].split(",").map do |selector|
+            item = selector.strip
+            if item.match?(/\A\.[A-Za-z0-9_-]*root\z/)
+              prefix
+            else
+              "#{prefix} #{item}"
+            end
+          end.join(", ")
+          "#{selectors}#{line[brace..]}"
+        end.join
+      end
+    end
+
     # A data-directory view of the compiled artifact layout.
     class DataDirLayer
       attr_reader :root
@@ -25,6 +223,14 @@ module Semalume
 
       def languages
         @languages ||= Catalog.scan_data_dir(@root)
+      end
+
+      def theme_paths
+        Catalog.layer_paths(File.join(@root, "themes"), ".smlt.json")
+      end
+
+      def formatting_paths
+        Catalog.layer_paths(File.join(@root, "formatting"), ".smlf.json")
       end
 
       def theme_path(key)
@@ -82,6 +288,10 @@ module Semalume
         nil
       end
 
+      def theme_paths
+        @themes
+      end
+
       def formatting_path(key)
         return @formatting[key] if @formatting.key?(key)
         if key.end_with?(".smlf.json")
@@ -89,6 +299,10 @@ module Semalume
         end
 
         nil
+      end
+
+      def formatting_paths
+        @formatting
       end
 
       def vocabulary_path
@@ -118,6 +332,21 @@ module Semalume
         id = File.basename(directory)
         entry = language_entry_from_directory(directory, id)
         result[entry.id] = entry
+      end
+      result
+    end
+
+    # Keys every compiled artifact under `dir` by language/theme/formatting
+    # id, so a shareable snapshot can resolve names without touching layers.
+    def self.layer_paths(dir, suffix)
+      result = {}
+      return result unless File.directory?(dir)
+
+      Dir.glob(File.join(dir, "*")).sort.each do |path|
+        next unless File.file?(path)
+
+        key = File.basename(path).delete_suffix(suffix)
+        result[key] = path
       end
       result
     end
@@ -306,6 +535,19 @@ module Semalume
       end
     end
 
+    # Publishes the resolved catalog as an immutable, Ractor-shareable
+    # snapshot (see Catalog::Shareable). Data is materialised eagerly in the
+    # current Ractor; worker Ractors receive the snapshot itself.
+    def shareable
+      @shareable ||= Shareable.new(
+        data_dir: @data_dir,
+        languages: languages,
+        theme_paths: merged_paths(&:theme_paths),
+        formatting_paths: merged_paths(&:formatting_paths),
+        vocabulary_json: vocabulary_json
+      )
+    end
+
     # CSS for a compiled theme package. When `scope` is given (e.g.
     # "sourcecode") every class selector is prefixed with it.
     def css(theme:, scope: nil)
@@ -315,6 +557,14 @@ module Semalume
     end
 
     private
+
+    def merged_paths
+      result = {}
+      @layers.each do |layer|
+        yield(layer).each { |key, path| result[key] ||= path }
+      end
+      result
+    end
 
     def explicit_data_dir(data_dir)
       return File.expand_path(data_dir) unless data_dir.nil? || data_dir.to_s.empty?
