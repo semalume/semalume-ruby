@@ -72,5 +72,48 @@ spec("emits semantic stream with source identity and provenance") do
   check(payload["tokens"].sum { |token| token["length"] } == 16, "stream coverage")
 end
 
+spec("matches shared conformance fixtures for format results and typed errors") do
+  conformance_dir = File.expand_path("../../grammars/conformance", __dir__)
+  format_fixture = JSON.parse(File.read(File.join(conformance_dir, "format-result.json")))
+  model_json = File.read(File.expand_path("../../build/artifacts/formatting/json.smlf.json", __dir__))
+  runtime = catalog.runtime("json")
+  format_fixture["vectors"].each do |vector|
+    result = JSON.parse(runtime.format_json(vector["input"], model_json: model_json))
+    check(result["formatted"] == vector["formatted"], "format vector #{vector["name"]}")
+    check(result["edits"].length == vector["edit_count"], "format edit count #{vector["name"]}")
+    format_fixture["profile"]["result_fields"].each do |field|
+      check(result.key?(field), "format result lacks #{field}")
+    end
+    result["edits"].each do |edit|
+      format_fixture["profile"]["edit_fields"].each do |field|
+        check(edit.key?(field), "format edit lacks #{field}")
+      end
+    end
+  end
+
+  error_fixture = JSON.parse(File.read(File.join(conformance_dir, "engine-errors.json")))
+  vectors = error_fixture["vectors"].to_h { |vector| [vector["code"], vector] }
+  unknown = begin
+    runtime.tokenize_json('{"a": 1}', entry: "no_such_entry")
+    nil
+  rescue StandardError => e
+    e
+  end
+  check(unknown.is_a?(Semalume::NotFoundError), "expected NotFoundError, got #{unknown.class}")
+  vectors["unknown_entry"]["details"].each do |key, value|
+    check(unknown.details[key] == value, "unknown-entry detail #{key}")
+  end
+  encoding = begin
+    runtime.semantic_tokens_json('{"a": 1}', encoding: "utf-7")
+    nil
+  rescue StandardError => e
+    e
+  end
+  check(encoding.is_a?(Semalume::InputError), "expected InputError, got #{encoding.class}")
+  vectors["unsupported_encoding"]["details"].each do |key, value|
+    check(encoding.details[key] == value, "unsupported-encoding detail #{key}")
+  end
+end
+
 puts "catalog specs: #{failures.zero? ? 'all passed' : "#{failures} failed"}"
 exit(failures.zero? ? 0 : 1)
