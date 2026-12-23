@@ -1,13 +1,14 @@
 name: ci
 
-# Compiler and formatting specs are self-contained once the grammars sibling
-# repository is checked out at ../grammars (the specs read ../../grammars/...
-# relative to spec/). Only the parsanol gem is needed for those jobs; the
-# ractor job also builds the native extension against Rust.
+# Compiler, formatting, and CLI specs are self-contained once the grammars
+# sibling repository is checked out at ../grammars (the specs read
+# ../../grammars/... relative to spec/). Only the parsanol gem is needed for
+# those jobs; the ractor and runtime jobs also build the native extension
+# against Rust.
 #
-# Not run here: spec/semalume_catalog_spec.rb and spec/semalume_data_spec.rb
-# need compiled build/artifacts and (for Catalog) the Magnus native extension
-# built from ext/semalume_native against semalume-rs.
+# The runtime job builds compiled build/artifacts (json/css/html/javascript/
+# ruby + embedded closure, all formatting models and themes) and runs the
+# Catalog and data cache specs against them.
 
 on:
   pull_request:
@@ -68,9 +69,17 @@ jobs:
         working-directory: semalume-ruby
         run: ruby spec/semalume_language_validator_spec.rb
 
+      - name: Lint sidecar specs
+        working-directory: semalume-ruby
+        run: ruby spec/semalume_lint_sidecar_spec.rb
+
       - name: Typed result specs
         working-directory: semalume-ruby
         run: ruby spec/semalume_results_spec.rb
+
+      - name: CLI specs
+        working-directory: semalume-ruby
+        run: ruby spec/semalume_cli_spec.rb
 
   ractor:
     runs-on: ubuntu-latest
@@ -110,3 +119,83 @@ jobs:
       - name: Ractor safety specs
         working-directory: semalume-ruby
         run: ruby -Ilib spec/semalume_ractor_spec.rb
+
+  runtime:
+    runs-on: ubuntu-latest
+    env:
+      WORKSPACE: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: semalume-ruby
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Checkout grammars and themes siblings
+        run: |
+          git clone --depth 1 https://github.com/semalume/grammars.git "$WORKSPACE/grammars"
+          git clone --depth 1 https://github.com/semalume/themes.git "$WORKSPACE/themes"
+
+      - name: Install build gems
+        run: gem install --no-document rb_sys rake rake-compiler && gem install --no-document parsanol -v 1.8.20.7
+
+      - name: Materialize grammar sources from parsanol/grammars
+        run: ruby "$WORKSPACE/grammars/tools/parsanol_sync.rb" --root "$WORKSPACE/grammars" --fetch-pin "$RUNNER_TEMP/parsanol-grammars" --materialize --check
+
+      - name: Build native extension
+        working-directory: semalume-ruby
+        run: rake compile
+
+      - name: Build compiled artifacts for runtime specs
+        run: |
+          set -euo pipefail
+          ROOTS="$RUNNER_TEMP/semalume-roots"
+          mkdir -p "$ROOTS/grammars/languages" "$ROOTS/grammars/formatting" "$ROOTS/themes/themes"
+
+          # Transitive embedded-language closure of the languages used by the
+          # catalog and data specs (json, css, html, javascript, ruby).
+          ruby - "$WORKSPACE" > "$RUNNER_TEMP/languages.txt" <<'RUBY'
+          workspace = ARGV[0]
+          queue = %w[json css html javascript ruby]
+          seen = {}
+          until queue.empty?
+            id = queue.shift
+            next if seen[id]
+            next unless File.directory?(File.join(workspace, "grammars", "languages", id))
+            seen[id] = true
+            source = File.join(workspace, "grammars", "languages", id, "#{id}.smls")
+            next unless File.file?(source)
+            File.read(source).scan(/"\.\.\/([A-Za-z0-9_]+)\//).flatten.each { |dep| queue << dep }
+          end
+          puts seen.keys.sort
+          RUBY
+
+          while IFS= read -r id; do
+            [ -n "$id" ] || continue
+            ln -s "$WORKSPACE/grammars/languages/$id" "$ROOTS/grammars/languages/$id"
+          done < "$RUNNER_TEMP/languages.txt"
+          for file in "$WORKSPACE"/grammars/formatting/*.smlf; do
+            ln -s "$file" "$ROOTS/grammars/formatting/$(basename "$file")"
+          done
+          for file in "$WORKSPACE"/themes/themes/*.slt; do
+            ln -s "$file" "$ROOTS/themes/themes/$(basename "$file")"
+          done
+
+          ruby -I "$WORKSPACE/semalume-ruby/lib" "$WORKSPACE/semalume-ruby/exe/semalume" build \
+            --roots "$ROOTS" \
+            --vocabulary "$WORKSPACE/grammars/vocabulary/semalume-vocabulary.json"
+
+          mkdir -p "$WORKSPACE/build"
+          cp -R "$ROOTS/build/artifacts" "$WORKSPACE/build/artifacts"
+
+      - name: Catalog specs
+        working-directory: semalume-ruby
+        run: ruby -Ilib spec/semalume_catalog_spec.rb
+
+      - name: Data specs
+        working-directory: semalume-ruby
+        run: ruby -Ilib spec/semalume_data_spec.rb

@@ -749,6 +749,19 @@ module SemalumeRactorSpec
       end
     end
   end
+  # Spawns every job as a live Ractor before awaiting any result, so the
+  # workloads overlap on separate Ractor threads (unlike the serialized
+  # fallback path in evaluate_jobs for CRuby 3.4).
+  def concurrent_jobs(jobs)
+    jobs = jobs.map { |job, args| [job, Ractor.make_shareable(args)] }
+    ports = Array.new(jobs.length) { Ractor::Port.new }
+    jobs.zip(ports).each do |(job, args), port|
+      Ractor.new(job, args, port) do |job_name, job_args, output|
+        output.send(Ractor.make_shareable(SemalumeRactorSpec.guarded_job(job_name, job_args)))
+      end
+    end
+    ports.map(&:receive)
+  end
 end
 
 demo_args, demo_input = SemalumeRactorSpec.build_fixture(SemalumeRactorSpec.demo_fixture)
@@ -854,6 +867,26 @@ spec("runs native runtimes concurrently in multiple Ractors") do
   check(results[0] != results[1], "different languages produce different results")
   check(results[1][:roles].include?("keyword"), "keyword role inside Ractor")
   check(results[1][:roles].include?("punctuation"), "punctuation role inside Ractor")
+end
+
+if defined?(Ractor::Port) && Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.0")
+  spec("runs multiple Ractors concurrently on the gated Ruby versions (4.0+)") do
+    jobs = 4.times.map do |index|
+      index.even? ? [:runtime, [*demo_args, demo_input]] : [:runtime, [*other_args, other_input]]
+    end
+    results = SemalumeRactorSpec.concurrent_jobs(jobs)
+    result_ids = []
+    results.each_with_index do |result, index|
+      check(!result[:error], "Ractor error: #{result[:error]} #{result[:backtrace]}")
+      expected = index.even? ? baselines[:runtime_demo] : baselines[:runtime_other]
+      check(result == expected, "concurrent Ractor result matches main-thread baseline")
+      result_ids << result.object_id
+    end
+    check(result_ids.uniq.length == results.length, "each Ractor returned its own result")
+    check(results[0] != results[1], "different languages produce different results")
+  end
+else
+  puts "skip - runs multiple Ractors concurrently (requires Ruby >= 4.0 with Ractor::Port)"
 end
 
 spec("compiles PARG grammars and semantics inside a Ractor with identical artifacts") do
