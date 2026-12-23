@@ -16,13 +16,16 @@ module Semalume
 
     # Immutable, Ractor-shareable snapshot of a Catalog's resolved data.
     #
-    # `Catalog#shareable` builds it in the main Ractor: language entries,
-    # theme/formatting paths and the vocabulary are materialised eagerly and
+    # Ractor safety follows a Context architecture: GLOBAL READ-ONLY content
+    # can be shared, CONTEXT information is not shared unless that is
+    # explicitly useful and safe. `Catalog#shareable` builds this snapshot in
+    # the main Ractor: language entries, theme/formatting paths and the
+    # vocabulary are global read-only content, materialised eagerly and
     # deep-frozen, so worker Ractors can receive the snapshot and resolve
     # themes, vocabulary and languages without touching lazy instance
-    # variables. Native runtimes hold parser state and cannot be shared, so
-    # each Ractor builds and caches its own runtime from the snapshot's
-    # language data.
+    # variables. Native runtimes are context — they hold parser state and
+    # cannot be shared — so each Ractor builds and caches its own runtime
+    # from the snapshot's language data.
     #
     # When a single mutable catalog must serve many workers instead, run that
     # catalog in the main Ractor as a service and dispatch tokenize/format

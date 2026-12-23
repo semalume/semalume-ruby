@@ -247,7 +247,22 @@ feature for preview Ruby headers.
 The native extension and Ruby model stack (`Runtime`, `PargSource`/`Compiler`, `ModelDSL`,
 `Builder`, validators, `Catalog`, data layer) are Ractor-safe: caches are Ractor-local,
 shareable constants are deeply frozen, and Parsanol compile registries are made shareable at
-load time. The `semalume` CLI uses Ruby's OptionParser and is intended for the main Ractor.
+load time. Ractor safety follows a Context architecture: global read-only content (compiled
+data, registries, vocabulary) is shared, while context (runtimes, caches, parser state) is
+not shared unless that is explicitly useful and safe. `Semalume::Catalog#shareable` applies
+this split — it publishes a deep-frozen snapshot of the resolved catalog data that can be
+passed to worker Ractors, while runtimes are built per Ractor:
+
+```ruby
+snapshot = Semalume::Catalog.new(data_dir: "build/artifacts").shareable
+workers = 4.times.map do
+  Ractor.new(snapshot) do |catalog|
+    catalog.css(theme: "github", scope: "sourcecode")
+  end
+end
+```
+
+The `semalume` CLI uses Ruby's OptionParser and is intended for the main Ractor.
 Run the Ractor specs with:
 
 ```sh
