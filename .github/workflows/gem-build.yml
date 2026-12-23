@@ -1,9 +1,49 @@
 ---
 name: Build gems
 
+# Single build pipeline for the gem and (when called with publish: true from
+# release.yml) the release itself. Release-only behaviour is gated on the
+# version/publish inputs so `gem-build` and `release` cannot drift:
+# - version input stamps lib/semalume/version.rb in every gem builder;
+# - ruby41 + ruby41-gem-* artifacts and 4.1 smoke legs run only with a
+#   version input;
+# - publish: true runs the release job (gem push + GitHub release).
+
 on:
   workflow_call:
+    inputs:
+      version:
+        description: "Release version (patch bump x.y.Z; empty builds the source version)"
+        required: false
+        type: string
+        default: ""
+      draft:
+        description: "Create as draft release"
+        required: false
+        type: boolean
+        default: false
+      publish:
+        description: "Publish gems and create the GitHub release"
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (patch bump x.y.Z; empty builds the source version)"
+        required: false
+        type: string
+        default: ""
+      draft:
+        description: "Create as draft release"
+        required: false
+        type: boolean
+        default: false
+      publish:
+        description: "Publish gems and create the GitHub release"
+        required: false
+        type: boolean
+        default: false
   push:
     branches: [main, master, "cross-gem/*", "pkg/*"]
     paths-ignore:
@@ -12,8 +52,11 @@ on:
       - ".github/ISSUE_TEMPLATE/**"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ inputs.publish && 'release' || format('{0}-{1}', github.workflow, github.ref) }}
+  cancel-in-progress: ${{ !inputs.publish }}
+
+permissions:
+  contents: read
 
 jobs:
   ci-data:
@@ -80,7 +123,7 @@ jobs:
           path: data/
           if-no-files-found: error
 
-  native:
+  build:
     name: Build native gems
     needs: [ci-data, data]
     runs-on: ubuntu-22.04
@@ -100,14 +143,24 @@ jobs:
           name: semalume-data
           path: data/
 
+      - name: Set release version
+        if: (inputs.version || '') != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: ruby -e 'path = "lib/semalume/version.rb"; File.write(path, File.read(path).sub(/VERSION = "[^"]*"/, "VERSION = \"#{ENV["VERSION"]}\""))'
+
       # Ruby 4.1 platform gems: rb_sys 0.9.130 pins rake-compiler-dock 1.12.0,
       # whose cross-rubies map and image have no Ruby 4.1. The rc2 dock image
       # is published in the rbsys/* repositories as
-      # `docker-rake-compiler-dock-1.13` and carries 4.1.0. Pass its ruby set
-      # via RUBY_CC_VERSION, which rb-sys-dock reads directly when
-      # --ruby-versions is omitted (the --ruby-versions resolver would read
-      # the pinned 1.12.0 map and reject 4.1), and select the image with tag.
-      # Drop this when a stable rb_sys ships a 4.1-capable dock.
+      # `docker-rake-compiler-dock-1.13` and carries 4.1.0 (preview1). Pass
+      # its ruby set via RUBY_CC_VERSION, which rb-sys-dock reads directly
+      # when --ruby-versions is omitted (the --ruby-versions resolver would
+      # read the pinned 1.12.0 map and reject 4.1), and select the image with
+      # tag. The 4.1 library this builds is replaced in the ruby41 job below
+      # with one built against the current Ruby 4.1 preview, because
+      # preview Rubies bump RUBY_ABI_VERSION and reject a binary built
+      # against an earlier preview. Drop this when a stable rb_sys ships a
+      # 4.1-capable dock.
       - uses: oxidize-rb/actions/cross-gem@v1.5.0
         env:
           RUBY_CC_VERSION: "4.1.0:4.0.7:3.4.11:3.3.12"
@@ -122,20 +175,168 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: cross-gem-${{ matrix.ruby-platform }}
-          path: ${{ steps.cross-gem.outputs.gem-path }}
+          path: pkg/*-${{ matrix.ruby-platform }}.gem
           if-no-files-found: error
 
-  # Smoke test Linux x86_64 gem
+  ruby41:
+    name: Build Ruby 4.1 library (${{ matrix.platform }})
+    if: (inputs.version || '') != ''
+    needs: [data, build]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: x86_64-linux
+            runner: ubuntu-22.04
+          - platform: aarch64-linux
+            runner: ubuntu-22.04-arm
+          - platform: arm64-darwin
+            runner: macos-15
+          - platform: x86_64-darwin
+            runner: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.1.0-preview2"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: semalume-data
+          path: data/
+
+      - name: Set release version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: ruby -e 'path = "lib/semalume/version.rb"; File.write(path, File.read(path).sub(/VERSION = "[^"]*"/, "VERSION = \"#{ENV["VERSION"]}\""))'
+
+      - name: Install build gems
+        run: gem install --no-document rb_sys rake rake-compiler && gem install --no-document parsanol -v 1.8.20.7
+
+      - name: Build native extension
+        run: rake compile
+
+      # The cross-gem image's Ruby 4.1 is 4.1.0-preview1; each 4.1 preview
+      # bumps RUBY_ABI_VERSION and Ruby rejects an extension built against a
+      # different preview ("incompatible ABI version of binary"). Swap the
+      # 4.1 library in the platform gem for the one built here against the
+      # current 4.1 preview.
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-gem-${{ matrix.platform }}
+          path: pkg-cross/
+
+      - name: Add the Ruby 4.1 library to the platform gem
+        run: |
+          native="$(find lib/semalume -maxdepth 1 -name 'semalume_native.*' | head -n 1)"
+          test -n "$native"
+          rel="lib/semalume/4.1/$(basename "$native")"
+          ruby .github/scripts/inject_native.rb \
+            pkg-cross/semalume-*-${{ matrix.platform }}.gem \
+            "$native" \
+            "$rel" \
+            pkg/
+
+      - name: Assert the native extension and data ride the gem
+        run: ruby .github/scripts/assert_bundled_engine.rb pkg/*-${{ matrix.platform }}.gem
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ruby41-gem-${{ matrix.platform }}
+          path: pkg/*-${{ matrix.platform }}.gem
+          if-no-files-found: error
+
+  stub-x64-mingw32:
+    name: Build stub gem (x64-mingw32)
+    needs: [data]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: semalume-data
+          path: data/
+
+      - name: Set release version
+        if: (inputs.version || '') != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: ruby -e 'path = "lib/semalume/version.rb"; File.write(path, File.read(path).sub(/VERSION = "[^"]*"/, "VERSION = \"#{ENV["VERSION"]}\""))'
+
+      - name: Build lib-only platform stub
+        run: |
+          ruby build_mingw32_stub.rb
+          mkdir -p pkg
+          mv semalume-*-x64-mingw32.gem pkg/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-gem-x64-mingw32
+          path: pkg/*-x64-mingw32.gem
+          if-no-files-found: error
+
+  source:
+    name: Build source gem
+    needs: data
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: semalume-data
+          path: data/
+
+      - name: Set release version
+        if: (inputs.version || '') != ''
+        env:
+          VERSION: ${{ inputs.version }}
+        run: ruby -e 'path = "lib/semalume/version.rb"; File.write(path, File.read(path).sub(/VERSION = "[^"]*"/, "VERSION = \"#{ENV["VERSION"]}\""))'
+
+      - name: Build source gem
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p pkg
+          if [ -n "$VERSION" ]; then
+            gem build semalume.gemspec --output "pkg/semalume-${VERSION}.gem"
+          else
+            gem build semalume.gemspec
+            mv semalume-*.gem pkg/
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-gem-any
+          path: pkg/*.gem
+          if-no-files-found: error
+
   smoke-linux:
     name: Smoke test Linux x86_64
-    needs: native
+    needs: [build, ruby41]
+    if: always() && needs.build.result == 'success' && (needs.ruby41.result == 'success' || needs.ruby41.result == 'skipped')
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
         ruby-version: ["3.4", "4.1"]
-    # 4.1 is experimental until GA (fleet: metanorma/metanorma#1928).
-    continue-on-error: ${{ matrix.ruby-version == '4.1' }}
+    # 4.1 is experimental until GA (fleet: metanorma/metanorma#1928); a release
+    # build gates on it.
+    continue-on-error: ${{ (inputs.version || '') == '' && matrix.ruby-version == '4.1' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -145,7 +346,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: cross-gem-x86_64-linux
+          name: ${{ (inputs.version || '') != '' && 'ruby41-gem-x86_64-linux' || 'cross-gem-x86_64-linux' }}
           path: pkg/
 
       - name: Install and test gem
@@ -153,17 +354,16 @@ jobs:
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
-  # Smoke test Linux ARM64 gem
   smoke-linux-arm:
     name: Smoke test Linux ARM64
-    needs: native
+    needs: [build, ruby41]
+    if: always() && needs.build.result == 'success' && (needs.ruby41.result == 'success' || needs.ruby41.result == 'skipped')
     runs-on: ubuntu-22.04-arm
     strategy:
       fail-fast: false
       matrix:
         ruby-version: ["3.4", "4.1"]
-    # 4.1 is experimental until GA (fleet: metanorma/metanorma#1928).
-    continue-on-error: ${{ matrix.ruby-version == '4.1' }}
+    continue-on-error: ${{ (inputs.version || '') == '' && matrix.ruby-version == '4.1' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -173,7 +373,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: cross-gem-aarch64-linux
+          name: ${{ (inputs.version || '') != '' && 'ruby41-gem-aarch64-linux' || 'cross-gem-aarch64-linux' }}
           path: pkg/
 
       - name: Install and test gem
@@ -181,21 +381,26 @@ jobs:
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
-  # Smoke test macOS Apple Silicon gem
   smoke-macos-arm:
     name: Smoke test macOS ARM64
-    needs: native
+    needs: [build, ruby41]
+    if: always() && needs.build.result == 'success' && (needs.ruby41.result == 'success' || needs.ruby41.result == 'skipped')
     runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby-version: ["3.4", "4.1"]
+    continue-on-error: ${{ (inputs.version || '') == '' && matrix.ruby-version == '4.1' }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.4"
+          ruby-version: ${{ matrix.ruby-version }}
 
       - uses: actions/download-artifact@v4
         with:
-          name: cross-gem-arm64-darwin
+          name: ${{ (inputs.version || '') != '' && 'ruby41-gem-arm64-darwin' || 'cross-gem-arm64-darwin' }}
           path: pkg/
 
       - name: Install and test gem
@@ -203,21 +408,26 @@ jobs:
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
-  # Smoke test macOS Intel gem
   smoke-macos-intel:
     name: Smoke test macOS x86_64
-    needs: native
+    needs: [build, ruby41]
+    if: always() && needs.build.result == 'success' && (needs.ruby41.result == 'success' || needs.ruby41.result == 'skipped')
     runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby-version: ["3.4", "4.1"]
+    continue-on-error: ${{ (inputs.version || '') == '' && matrix.ruby-version == '4.1' }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.4"
+          ruby-version: ${{ matrix.ruby-version }}
 
       - uses: actions/download-artifact@v4
         with:
-          name: cross-gem-x86_64-darwin
+          name: ${{ (inputs.version || '') != '' && 'ruby41-gem-x86_64-darwin' || 'cross-gem-x86_64-darwin' }}
           path: pkg/
 
       - name: Install and test gem
@@ -225,10 +435,9 @@ jobs:
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
-  # Smoke test Windows x64 gem
   smoke-windows:
     name: Smoke test Windows x64
-    needs: native
+    needs: build
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
@@ -247,10 +456,9 @@ jobs:
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
-  # Smoke test Windows ARM64 gem
   smoke-windows-arm:
     name: Smoke test Windows ARM64
-    needs: native
+    needs: build
     runs-on: windows-11-arm
     steps:
       - uses: actions/checkout@v4
@@ -269,10 +477,26 @@ jobs:
           gem install pkg/semalume-*.gem --verbose
           ruby .github/scripts/test_installed_gem.rb
 
-  source:
-    name: Build source gem
-    needs: data
+  release:
+    name: Release
+    if: inputs.publish
+    needs:
+      - build
+      - ruby41
+      - stub-x64-mingw32
+      - source
+      - smoke-linux
+      - smoke-linux-arm
+      - smoke-macos-arm
+      - smoke-macos-intel
+      - smoke-windows
+      - smoke-windows-arm
     runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -282,48 +506,51 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: semalume-data
-          path: data/
-
-      - uses: oxidize-rb/actions/setup-ruby-and-rust@v1
-        with:
-          ruby-version: "3.4"
-          bundler-cache: true
-          cargo-cache: true
-
-      - name: Build source gem
-        run: bundle exec rake gem:native:any
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cross-gem-any
-          path: pkg/*.gem
-          if-no-files-found: error
-
-  stub-x64-mingw32:
-    name: Build stub gem (x64-mingw32)
-    needs: data
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: "3.4"
+          pattern: cross-gem-*
+          merge-multiple: true
+          path: pkg/
 
       - uses: actions/download-artifact@v4
         with:
-          name: semalume-data
-          path: data/
+          pattern: ruby41-gem-*
+          merge-multiple: true
+          path: pkg-ruby41/
 
-      - name: Build lib-only platform stub
+      - name: Use the Ruby 4.1 platform gems
+        run: cp pkg-ruby41/*.gem pkg/
+
+      - name: List built gems
+        run: ls -la pkg/
+
+      - name: Configure RubyGems credentials (Trusted Publishing)
+        uses: rubygems/configure-rubygems-credentials@main
+
+      - name: Publish gems
         run: |
-          ruby build_mingw32_stub.rb
-          mkdir -p pkg
-          mv semalume-*-x64-mingw32.gem pkg/
+          set +e
+          final_exit=0
+          for gem in pkg/*.gem; do
+            [ -f "$gem" ] || continue
+            echo "Pushing $gem..."
+            gem push "$gem" 2>&1 | tee /tmp/push.out
+            gemerr=${PIPESTATUS[0]}
+            if [ "$gemerr" -ne 0 ]; then
+              if ! grep -q "Repushing of gem" /tmp/push.out; then
+                echo "::error::Failed to push $gem (exit code: $gemerr)"
+                final_exit=$gemerr
+              else
+                echo "Gem already pushed, continuing..."
+              fi
+            fi
+          done
+          exit $final_exit
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cross-gem-x64-mingw32
-          path: pkg/*-x64-mingw32.gem
-          if-no-files-found: error
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ inputs.draft }}" = "true" ]; then
+            gh release create "v${VERSION}" pkg/*.gem --draft --title "v${VERSION}" --notes "Precompiled platform release ${VERSION}"
+          else
+            gh release create "v${VERSION}" pkg/*.gem --title "v${VERSION}" --notes "Precompiled platform release ${VERSION}"
+          fi
