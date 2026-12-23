@@ -56,7 +56,3 @@ module Semalume
   autoload :Cache, "semalume/cache"
   autoload :DataManager, "semalume/data_manager"
 end
-
-# Trigger Parsanol compatibility setup in the loading Ractor so its compile
-# registries are shareable before any worker Ractors run.
-Semalume::PargSource
