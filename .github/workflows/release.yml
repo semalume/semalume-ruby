@@ -48,7 +48,7 @@ jobs:
   publish:
     name: Publish gems and create release
     needs: build-and-release
-    if: inputs.build_run_id != '' || needs.build-and-release.result == 'success'
+    if: always() && (inputs.build_run_id != '' || needs.build-and-release.result == 'success')
     runs-on: ubuntu-22.04
     permissions:
       contents: write
