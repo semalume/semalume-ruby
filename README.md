@@ -262,7 +262,18 @@ workers = 4.times.map do
 end
 ```
 
-The `semalume` CLI uses Ruby's OptionParser and is intended for the main Ractor.
+For one language at a time, `snapshot.artifact_set(name, theme:)` publishes a
+`Semalume::ArtifactSet` — the deep-frozen compiled packages (global read-only content)
+without the language registry — whose runtimes are likewise built per Ractor:
+
+```ruby
+set = snapshot.artifact_set("json", theme: "github")
+Ractor.new(set) { |set| set.tokenize('{"a": 1}') }
+```
+
+`Semalume::ArtifactSet.publish(...)` builds the same global read-only set directly from
+grammar/classification (plus optional theme/vocabulary) packages. The `semalume` CLI uses
+Ruby's OptionParser and is intended for the main Ractor.
 Run the Ractor specs with:
 
 ```sh

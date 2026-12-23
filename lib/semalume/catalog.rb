@@ -127,7 +127,7 @@ module Semalume
       def css(theme:, scope: nil)
         un_scope = Semalume::Runtime.render_css(theme_json: theme_json(theme),
                                                 vocabulary_json: vocabulary_json)
-        scope ? scope_css(un_scope, scope) : un_scope
+        scope ? Catalog.scope_css(un_scope, scope) : un_scope
       end
 
       # Runtimes are per-Ractor: native parser state cannot be shared.
@@ -141,6 +141,35 @@ module Semalume
 
       def tokenize(name_or_id, input, entry: nil)
         runtime(name_or_id).tokenize(input, entry: entry)
+      end
+
+      # Publishes one language as a Ractor-shareable ArtifactSet: the compiled
+      # packages are global read-only content, the set's runtimes stay
+      # Ractor-local context (see Semalume::ArtifactSet).
+      def artifact_set(name_or_id, theme: nil)
+        id = resolve_language(name_or_id)
+        raise ArgumentError, "unknown Semalume language: #{name_or_id.inspect}" unless id
+
+        info = @languages.fetch(id)
+        embedded = embedded_closure(id).map do |nested_id|
+          nested = @languages[nested_id]
+          next unless nested
+
+          {
+            "language" => nested_id,
+            "grammar_json" => File.read(File.join(nested.directory, "#{nested_id}.parg.json")),
+            "classification_json" => File.read(File.join(nested.directory, "#{nested_id}.smls.json"))
+          }
+        end.compact
+        ArtifactSet.publish(
+          language: id,
+          grammar_json: File.read(File.join(info.directory, "#{id}.parg.json")),
+          classification_json: File.read(File.join(info.directory, "#{id}.smls.json")),
+          entry: info.default_entry,
+          embedded: embedded,
+          theme_json: theme && theme_json(theme),
+          vocabulary_json: vocabulary_json
+        )
       end
 
       private
@@ -194,25 +223,6 @@ module Semalume
         "*.#{lower}"
       end
 
-      def scope_css(css, scope)
-        prefix = scope.to_s.strip
-        return css if prefix.empty?
-
-        css.lines.map do |line|
-          brace = line.index("{")
-          next line unless brace && line.start_with?(".")
-
-          selectors = line[0...brace].split(",").map do |selector|
-            item = selector.strip
-            if item.match?(/\A\.[A-Za-z0-9_-]*root\z/)
-              prefix
-            else
-              "#{prefix} #{item}"
-            end
-          end.join(", ")
-          "#{selectors}#{line[brace..]}"
-        end.join
-      end
     end
 
     # A data-directory view of the compiled artifact layout.
@@ -327,6 +337,27 @@ module Semalume
           data_dir: data_dir, vocabulary_path: vocabulary_path)
     end
 
+    # Prefixes every class selector in compiled theme CSS with `scope`
+    # (e.g. "sourcecode"), so the same theme can be scoped per document.
+    def self.scope_css(css, scope)
+      prefix = scope.to_s.strip
+      return css if prefix.empty?
+
+      css.lines.map do |line|
+        brace = line.index("{")
+        next line unless brace && line.start_with?(".")
+
+        selectors = line[0...brace].split(",").map do |selector|
+          item = selector.strip
+          if item.match?(/\A\.[A-Za-z0-9_-]*root\z/)
+            prefix
+          else
+            "#{prefix} #{item}"
+          end
+        end.join(", ")
+        "#{selectors}#{line[brace..]}"
+      end.join
+    end
     def self.scan_data_dir(root)
       result = {}
       Dir.glob(File.join(root, "languages", "*")).sort.each do |directory|
@@ -556,7 +587,7 @@ module Semalume
     def css(theme:, scope: nil)
       un_scope = Semalume::Runtime.render_css(theme_json: theme_json(theme),
                                               vocabulary_json: vocabulary_json)
-      scope ? scope_css(un_scope, scope) : un_scope
+      scope ? Catalog.scope_css(un_scope, scope) : un_scope
     end
 
     private
@@ -684,24 +715,5 @@ module Semalume
       out
     end
 
-    def scope_css(css, scope)
-      prefix = scope.to_s.strip
-      return css if prefix.empty?
-
-      css.lines.map do |line|
-        brace = line.index("{")
-        next line unless brace && line.start_with?(".")
-
-        selectors = line[0...brace].split(",").map do |selector|
-          item = selector.strip
-          if item.match?(/\A\.[A-Za-z0-9_-]*root\z/)
-            prefix
-          else
-            "#{prefix} #{item}"
-          end
-        end.join(", ")
-        "#{selectors}#{line[brace..]}"
-      end.join
-    end
   end
 end
