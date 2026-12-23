@@ -856,6 +856,29 @@ spec("calls the SemalumeNative extension directly inside a Ractor") do
   check(result[:direct_digests].length == 13, "every native Runtime method ran inside Ractor")
 end
 
+spec("exposes typed engine errors with stable codes and payloads") do
+  runtime = Semalume::Runtime.new(grammar_json: demo_args[0], classification_json: demo_args[1])
+  unknown = begin
+    runtime.tokenize_json(demo_input, entry: "no_such_entry")
+    nil
+  rescue StandardError => e
+    e
+  end
+  check(unknown.is_a?(Semalume::NotFoundError), "expected NotFoundError, got #{unknown.class}")
+  check(unknown.code == "unknown_entry", "unknown-entry code: #{unknown.code}")
+  check(unknown.payload["schema_version"] == "1.0.0", "unknown-entry payload schema")
+  check(unknown.details["entry"] == "no_such_entry", "unknown-entry details")
+  encoding = begin
+    runtime.semantic_tokens_json(demo_input, encoding: "utf-7")
+    nil
+  rescue StandardError => e
+    e
+  end
+  check(encoding.is_a?(Semalume::InputError), "expected InputError, got #{encoding.class}")
+  check(encoding.code == "unsupported_encoding", "encoding code: #{encoding.code}")
+  check(encoding.details["encoding"] == "utf-7", "encoding details")
+end
+
 spec("runs native runtimes concurrently in multiple Ractors") do
   results = SemalumeRactorSpec.evaluate_jobs([
     [:runtime, [*demo_args, demo_input]],

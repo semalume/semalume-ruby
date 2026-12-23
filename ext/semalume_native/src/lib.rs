@@ -15,8 +15,8 @@ extern "C" {
     fn rb_ext_ractor_safe(flag: bool);
 }
 
-fn runtime_error(ruby: &Ruby, message: impl Into<String>) -> Error {
-    Error::new(ruby.exception_runtime_error(), message.into())
+fn runtime_error(ruby: &Ruby, error: impl Into<semalume::SemalumeError>) -> Error {
+    Error::new(ruby.exception_runtime_error(), error.into().payload_json())
 }
 
 fn ruby_handle() -> Ruby {
@@ -61,12 +61,15 @@ fn load_style(
     Ok((theme, vocabulary, profile))
 }
 
-fn load_embedded(lexicon: &mut Lexicon, embedded_json: Option<&str>) -> Result<(), String> {
+fn load_embedded(
+    lexicon: &mut Lexicon,
+    embedded_json: Option<&str>,
+) -> Result<(), semalume::SemalumeError> {
     let Some(json) = embedded_json else { return Ok(()); };
     if json.trim().is_empty() {
         return Ok(());
     }
-    let entries: Vec<Value> = serde_json::from_str(json).map_err(|error| error.to_string())?;
+    let entries: Vec<Value> = serde_json::from_str(json)?;
     for entry in entries {
         let language = entry
             .get("language")
@@ -81,9 +84,7 @@ fn load_embedded(lexicon: &mut Lexicon, embedded_json: Option<&str>) -> Result<(
             .and_then(Value::as_str)
             .unwrap_or_default();
         if !language.is_empty() {
-            lexicon
-                .load_language_from_json(language, grammar_json, classification_json)
-                .map_err(|error| error.to_string())?;
+            lexicon.load_language_from_json(language, grammar_json, classification_json)?;
         }
     }
     Ok(())
@@ -104,7 +105,7 @@ impl NativeRuntime {
     ) -> Result<Self, Error> {
         let ruby = ruby_handle();
         let (mut lexicon, language) =
-            load(&grammar_json, &classification_json, language).map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            load(&grammar_json, &classification_json, language).map_err(|error| runtime_error(&ruby, error))?;
         load_embedded(&mut lexicon, embedded_json.as_deref()).map_err(|error| runtime_error(&ruby, error))?;
         Ok(Self { lexicon, language })
     }
@@ -114,7 +115,7 @@ impl NativeRuntime {
         let stream = self
             .lexicon
             .tokenize(&self.language, entry.as_deref(), &input)
-            .map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            .map_err(|error| runtime_error(&ruby, error))?;
         Ok(stream.canonical_json())
     }
 
@@ -123,11 +124,18 @@ impl NativeRuntime {
         let stream = self
             .lexicon
             .tokenize(&self.language, entry.as_deref(), &input)
-            .map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            .map_err(|error| runtime_error(&ruby, error))?;
         let loaded = self
             .lexicon
             .language(&self.language)
-            .ok_or_else(|| runtime_error(&ruby, format!("unknown language: {}", self.language)))?;
+            .ok_or_else(|| {
+                runtime_error(
+                    &ruby,
+                    semalume::SemalumeError::UnknownLanguage {
+                        language: self.language.clone(),
+                    },
+                )
+            })?;
         Ok(semalume::semstream::semantic_stream_canonical_json(
             &stream,
             &input,
@@ -143,11 +151,11 @@ impl NativeRuntime {
         entry: Option<String>,
     ) -> Result<String, Error> {
         let ruby = ruby_handle();
-        let theme = ThemeArtifact::from_json(&theme_json).map_err(|error| runtime_error(&ruby, error.to_string()))?;
+        let theme = ThemeArtifact::from_json(&theme_json).map_err(|error| runtime_error(&ruby, error))?;
         let stream = self
             .lexicon
             .tokenize(&self.language, entry.as_deref(), &input)
-            .map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            .map_err(|error| runtime_error(&ruby, error))?;
         Ok(serialize::render_html(&stream, &input, &theme))
     }
 
@@ -162,11 +170,11 @@ impl NativeRuntime {
     ) -> Result<String, Error> {
         let ruby = ruby_handle();
         let (theme, vocabulary, profile) =
-            load_style(&theme_json, &vocabulary_json, profile_json).map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            load_style(&theme_json, &vocabulary_json, profile_json).map_err(|error| runtime_error(&ruby, error))?;
         let stream = self
             .lexicon
             .tokenize(&self.language, entry.as_deref(), &input)
-            .map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            .map_err(|error| runtime_error(&ruby, error))?;
         Ok(serialize::render_ansi(
             &stream,
             &input,
@@ -187,11 +195,11 @@ impl NativeRuntime {
     ) -> Result<String, Error> {
         let ruby = ruby_handle();
         let (theme, vocabulary, profile) =
-            load_style(&theme_json, &vocabulary_json, profile_json).map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            load_style(&theme_json, &vocabulary_json, profile_json).map_err(|error| runtime_error(&ruby, error))?;
         let stream = self
             .lexicon
             .tokenize(&self.language, entry.as_deref(), &input)
-            .map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            .map_err(|error| runtime_error(&ruby, error))?;
         let context = StyleContext {
             theme: &theme,
             vocabulary: &vocabulary,
@@ -210,11 +218,11 @@ impl NativeRuntime {
     ) -> Result<String, Error> {
         let ruby = ruby_handle();
         let (theme, vocabulary, profile) =
-            load_style(&theme_json, &vocabulary_json, profile_json).map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            load_style(&theme_json, &vocabulary_json, profile_json).map_err(|error| runtime_error(&ruby, error))?;
         let stream = self
             .lexicon
             .tokenize(&self.language, entry.as_deref(), &input)
-            .map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            .map_err(|error| runtime_error(&ruby, error))?;
         let context = StyleContext {
             theme: &theme,
             vocabulary: &vocabulary,
@@ -233,11 +241,11 @@ impl NativeRuntime {
     ) -> Result<RString, Error> {
         let ruby = ruby_handle();
         let (theme, vocabulary, profile) =
-            load_style(&theme_json, &vocabulary_json, profile_json).map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            load_style(&theme_json, &vocabulary_json, profile_json).map_err(|error| runtime_error(&ruby, error))?;
         let stream = self
             .lexicon
             .tokenize(&self.language, entry.as_deref(), &input)
-            .map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            .map_err(|error| runtime_error(&ruby, error))?;
         let context = StyleContext {
             theme: &theme,
             vocabulary: &vocabulary,
@@ -256,11 +264,11 @@ impl NativeRuntime {
     ) -> Result<RString, Error> {
         let ruby = ruby_handle();
         let (theme, vocabulary, profile) =
-            load_style(&theme_json, &vocabulary_json, profile_json).map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            load_style(&theme_json, &vocabulary_json, profile_json).map_err(|error| runtime_error(&ruby, error))?;
         let stream = self
             .lexicon
             .tokenize(&self.language, entry.as_deref(), &input)
-            .map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            .map_err(|error| runtime_error(&ruby, error))?;
         let context = StyleContext {
             theme: &theme,
             vocabulary: &vocabulary,
@@ -279,11 +287,11 @@ impl NativeRuntime {
     ) -> Result<String, Error> {
         let ruby = ruby_handle();
         let (theme, vocabulary, profile) =
-            load_style(&theme_json, &vocabulary_json, profile_json).map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            load_style(&theme_json, &vocabulary_json, profile_json).map_err(|error| runtime_error(&ruby, error))?;
         let stream = self
             .lexicon
             .tokenize(&self.language, entry.as_deref(), &input)
-            .map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            .map_err(|error| runtime_error(&ruby, error))?;
         let context = StyleContext {
             theme: &theme,
             vocabulary: &vocabulary,
@@ -300,11 +308,18 @@ impl NativeRuntime {
     ) -> Result<String, Error> {
         let ruby = ruby_handle();
         let encoding = PositionEncoding::parse(&encoding)
-            .ok_or_else(|| runtime_error(&ruby, format!("unsupported encoding: {encoding}")))?;
+            .ok_or_else(|| {
+                runtime_error(
+                    &ruby,
+                    semalume::SemalumeError::UnsupportedEncoding {
+                        encoding: encoding.clone(),
+                    },
+                )
+            })?;
         let stream = self
             .lexicon
             .tokenize(&self.language, entry.as_deref(), &input)
-            .map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            .map_err(|error| runtime_error(&ruby, error))?;
         let data = semtokens::encode_full(&stream.tokens, &input, encoding);
         let value = serde_json::json!({
             "kind": "semalume.semantic-tokens",
@@ -327,11 +342,18 @@ impl NativeRuntime {
     ) -> Result<String, Error> {
         let ruby = ruby_handle();
         let encoding = PositionEncoding::parse(&encoding)
-            .ok_or_else(|| runtime_error(&ruby, format!("unsupported encoding: {encoding}")))?;
+            .ok_or_else(|| {
+                runtime_error(
+                    &ruby,
+                    semalume::SemalumeError::UnsupportedEncoding {
+                        encoding: encoding.clone(),
+                    },
+                )
+            })?;
         let stream = self
             .lexicon
             .tokenize(&self.language, entry.as_deref(), &input)
-            .map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            .map_err(|error| runtime_error(&ruby, error))?;
         let value = render_editor_tokens(&stream, &input, encoding);
         Ok(value.to_string())
     }
@@ -350,13 +372,21 @@ impl NativeRuntime {
     ) -> Result<String, Error> {
         let ruby = ruby_handle();
         let model = match model_json {
-            Some(json) => FormattingModel::from_json(&json).map_err(|error| runtime_error(&ruby, error))?,
+            Some(json) => FormattingModel::from_json(&json).map_err(|detail| {
+                runtime_error(
+                    &ruby,
+                    semalume::SemalumeError::InvalidManifest {
+                        kind: "formatting".to_string(),
+                        detail,
+                    },
+                )
+            })?,
             None => FormattingModel::generic(&self.language),
         };
         let stream = self
             .lexicon
             .tokenize(&self.language, entry.as_deref(), &input)
-            .map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            .map_err(|error| runtime_error(&ruby, error))?;
         let edits = match mode.as_str() {
             "range" => format_range(
                 &stream,
@@ -374,7 +404,7 @@ impl NativeRuntime {
             ),
             _ => format_document(&stream, &input, &model),
         }
-        .map_err(|error| runtime_error(&ruby, error))?;
+        .map_err(|detail| runtime_error(&ruby, semalume::SemalumeError::InvalidEdit { detail }))?;
         let formatted = apply_edits(&input, &edits);
         let value = serde_json::json!({
             "kind": "semalume.format-edits",
@@ -392,11 +422,18 @@ impl NativeRuntime {
         let stream = self
             .lexicon
             .tokenize(&self.language, entry.as_deref(), &input)
-            .map_err(|error| runtime_error(&ruby, error.to_string()))?;
+            .map_err(|error| runtime_error(&ruby, error))?;
         let language: &LoadedLanguage = self
             .lexicon
             .language(&self.language)
-            .ok_or_else(|| runtime_error(&ruby, "unknown language"))?;
+            .ok_or_else(|| {
+                runtime_error(
+                    &ruby,
+                    semalume::SemalumeError::UnknownLanguage {
+                        language: self.language.clone(),
+                    },
+                )
+            })?;
         let entry_name = stream.entry.clone();
         let (shape, complete) = match language.grammar.artifact.parse_shape(&entry_name, &input) {
             Ok(shape) => (Some(shape), true),
@@ -437,10 +474,10 @@ fn tokenize_json(
     input: String,
 ) -> Result<String, Error> {
     let (lexicon, language) =
-        load(&grammar_json, &classification_json, language).map_err(|error| runtime_error(ruby, error.to_string()))?;
+        load(&grammar_json, &classification_json, language).map_err(|error| runtime_error(ruby, error))?;
     let stream = lexicon
         .tokenize(&language, entry.as_deref(), &input)
-        .map_err(|error| runtime_error(ruby, error.to_string()))?;
+        .map_err(|error| runtime_error(ruby, error))?;
     Ok(stream.canonical_json())
 }
 
@@ -454,11 +491,11 @@ fn render_html(
     theme_json: String,
 ) -> Result<String, Error> {
     let (lexicon, language) =
-        load(&grammar_json, &classification_json, language).map_err(|error| runtime_error(ruby, error.to_string()))?;
-    let theme = ThemeArtifact::from_json(&theme_json).map_err(|error| runtime_error(ruby, error.to_string()))?;
+        load(&grammar_json, &classification_json, language).map_err(|error| runtime_error(ruby, error))?;
+    let theme = ThemeArtifact::from_json(&theme_json).map_err(|error| runtime_error(ruby, error))?;
     let stream = lexicon
         .tokenize(&language, entry.as_deref(), &input)
-        .map_err(|error| runtime_error(ruby, error.to_string()))?;
+        .map_err(|error| runtime_error(ruby, error))?;
     Ok(serialize::render_html(&stream, &input, &theme))
 }
 
@@ -468,12 +505,12 @@ fn render_css(
     vocabulary_json: String,
     profile_json: Option<String>,
 ) -> Result<String, Error> {
-    let theme = ThemeArtifact::from_json(&theme_json).map_err(|error| runtime_error(ruby, error.to_string()))?;
-    let vocabulary = Vocabulary::from_json(&vocabulary_json).map_err(|error| runtime_error(ruby, error.to_string()))?;
+    let theme = ThemeArtifact::from_json(&theme_json).map_err(|error| runtime_error(ruby, error))?;
+    let vocabulary = Vocabulary::from_json(&vocabulary_json).map_err(|error| runtime_error(ruby, error))?;
     let profile = profile_json
         .map(|json| AppearanceProfile::from_json(&json))
         .transpose()
-        .map_err(|error| runtime_error(ruby, error.to_string()))?;
+        .map_err(|error| runtime_error(ruby, error))?;
     Ok(serialize::render_css(&theme, &vocabulary, profile.as_ref()))
 }
 
@@ -491,16 +528,16 @@ fn render_ansi(
     profile_json: Option<String>,
 ) -> Result<String, Error> {
     let (lexicon, language) =
-        load(&grammar_json, &classification_json, language).map_err(|error| runtime_error(ruby, error.to_string()))?;
-    let theme = ThemeArtifact::from_json(&theme_json).map_err(|error| runtime_error(ruby, error.to_string()))?;
-    let vocabulary = Vocabulary::from_json(&vocabulary_json).map_err(|error| runtime_error(ruby, error.to_string()))?;
+        load(&grammar_json, &classification_json, language).map_err(|error| runtime_error(ruby, error))?;
+    let theme = ThemeArtifact::from_json(&theme_json).map_err(|error| runtime_error(ruby, error))?;
+    let vocabulary = Vocabulary::from_json(&vocabulary_json).map_err(|error| runtime_error(ruby, error))?;
     let profile = profile_json
         .map(|json| AppearanceProfile::from_json(&json))
         .transpose()
-        .map_err(|error| runtime_error(ruby, error.to_string()))?;
+        .map_err(|error| runtime_error(ruby, error))?;
     let stream = lexicon
         .tokenize(&language, entry.as_deref(), &input)
-        .map_err(|error| runtime_error(ruby, error.to_string()))?;
+        .map_err(|error| runtime_error(ruby, error))?;
     Ok(serialize::render_ansi(
         &stream,
         &input,

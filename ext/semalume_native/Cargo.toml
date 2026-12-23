@@ -14,7 +14,7 @@ magnus = "0.9"
 # restores rb-sys's default stable-api-compiled-fallback feature needed for
 # Ruby 4.1 preview headers in the cross-gem image.
 rb-sys = "0.9"
-# Pinned to a release tag (not a moving branch) so source builds and
-# packaged releases build against a reviewable semalume-rs revision.
-semalume = { git = "https://github.com/semalume/semalume-rs.git", tag = "v0.1.20" }
+# Pinned to a reviewable semalume-rs revision so source builds and packaged
+# releases compile against the same engine error API.
+semalume = { git = "https://github.com/semalume/semalume-rs.git", rev = "922f79324153ae375af565599550e6718ec5cc8b" }
 serde_json = "1"
