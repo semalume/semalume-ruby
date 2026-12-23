@@ -58,4 +58,19 @@ module Semalume
   autoload :Registry, "semalume/registry"
   autoload :Cache, "semalume/cache"
   autoload :DataManager, "semalume/data_manager"
+
+  # Per-Ractor default execution Context: owns mutable state (catalog,
+  # vocabulary cache, PARG compile cache, runtimes). Public module methods
+  # delegate here and accept an explicit `context:`.
+  def self.context
+    Context.current
+  end
+
+  def self.with_context(context)
+    Context.with(context) { yield context }
+  end
+
+  def self.reset_context!
+    Context.reset_current!
+  end
 end

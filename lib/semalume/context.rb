@@ -1,51 +1,128 @@
 # frozen_string_literal: true
 
+require "json"
+
 module Semalume
-  # A Ractor execution context over global read-only content.
+  # Per-Ractor execution context: owns every piece of mutable operating state
+  # (catalog, vocabulary cache, PARG compile cache, native runtimes) so that
+  # state is enclosed in an explicit object instead of living in module or
+  # class variables.
   #
-  # The context architecture in one object: `#global` is published,
-  # deep-frozen, shareable content (a Catalog::Shareable snapshot or an
-  # ArtifactSet); everything the context *does* — building native runtimes —
-  # is Ractor-local context that is never shared. A Context itself holds only
-  # the shareable global reference, so it can be passed to worker Ractors (or
-  # published through Semalume::Global); each Ractor builds and memoises its
-  # own runtimes through it.
+  # Ractor safety follows a Context architecture:
+  # - GLOBAL READ-ONLY content can be shared: frozen constants, sealed
+  #   artifacts (Catalogs turned into Catalog::Shareable snapshots,
+  #   ArtifactSets, published Vocabularies), declarative tables;
+  # - CONTEXT information is owned by a Context and not shared unless it is
+  #   explicitly useful and safe. A Context lives in one Ractor; the
+  #   module-level API is a thin facade over a per-Ractor default Context
+  #   (`Semalume.context`, stored per Ractor/thread). Every public operation
+  #   also accepts an explicit `context:`.
   #
-  #   context = Semalume::Context.new(snapshot.artifact_set("json", theme: "github"))
-  #   Semalume::Global.publish("docs", context)
-  #   Ractor.new { Semalume::Global.fetch("docs").tokenize('{"a": 1}') }
+  # `Context.new` is complete on its own and runs inside any Ractor with no
+  # setup step:
   #
-  # When a single mutable catalog must serve many workers instead, run that
-  # catalog in the main Ractor as a service and dispatch tokenize/format
-  # requests through a Ractor queue; a mutable catalog is context and is
-  # never shared.
+  #   Ractor.new(data_dir) do |dir|
+  #     Semalume::Context.new(data_dir: dir).catalog.tokenize("json", "{}")
+  #   end
+  #
+  # A Context may also wrap shareable global content (a Catalog::Shareable
+  # snapshot or an ArtifactSet) to expose the read-only services over it
+  # (`tokenize`, `runtime`, `css`, `theme_json`, `vocabulary_json`,
+  # `language_ids`, `resolve_language`); that content is published through
+  # Semalume::Global rather than shared as a Context.
   class Context
+    class << self
+      # The per-Ractor default context used by the module-level facade.
+      def current
+        Thread.current[:semalume_context] ||= new
+      end
+
+      alias default current
+
+      # Runs the block with `context` as the per-Ractor default;
+      # `context:` arguments also work explicitly.
+      def with(context)
+        previous = Thread.current[:semalume_context]
+        Thread.current[:semalume_context] = context
+        yield context
+      ensure
+        Thread.current[:semalume_context] = previous
+      end
+
+      # Drops the default context so the next access builds a fresh one.
+      def reset_current!
+        Thread.current[:semalume_context] = nil
+      end
+
+      def for_catalog(snapshot)
+        new(snapshot)
+      end
+
+      def for_language(artifact_set)
+        new(artifact_set)
+      end
+    end
+
+    # Read-only global content wrapped by this context (optional).
     attr_reader :global
 
-    def self.for_catalog(snapshot)
-      new(snapshot)
-    end
-
-    def self.for_language(artifact_set)
-      new(artifact_set)
-    end
-
-    def initialize(global)
+    def initialize(global = nil, data_dir: nil, vocabulary_path: nil, collection: nil,
+                   lockfile: nil, cache: nil, cache_root: nil)
       @global = global
-      Ractor.make_shareable(self) if defined?(Ractor)
+      @catalog_options = {
+        data_dir: data_dir, vocabulary_path: vocabulary_path, collection: collection,
+        lockfile: lockfile, cache: cache, cache_root: cache_root
+      }.compact
+      @catalog = nil
+      @vocabularies = {}
+      @parg_sources = {}
     end
 
-    def shareable?
-      !defined?(Ractor) || Ractor.shareable?(self)
+    # Context-owned Catalog (memoised when built from the default options).
+    def catalog(**options)
+      return @catalog if options.empty? && @catalog
+
+      built = Catalog.new(**@catalog_options.merge(options))
+      @catalog = built if options.empty?
+      built
     end
+
+    # Context-owned Vocabulary cache keyed by path with an mtime stamp.
+    def vocabulary(path)
+      expanded = File.expand_path(path)
+      stat = File.stat(expanded)
+      stamp = [stat.mtime, stat.size]
+      cached = @vocabularies[expanded]
+      return cached[1] if cached && cached[0] == stamp
+
+      vocabulary = Vocabulary.new(JSON.parse(File.read(expanded)), path: path)
+      @vocabularies[expanded] = [stamp, vocabulary]
+      vocabulary
+    end
+
+    # Context-owned PARG compile cache keyed by path with an mtime stamp.
+    def compile_parg(path)
+      expanded = File.expand_path(path)
+      raise PargSource::Error, "grammar source not found: #{expanded}" unless File.file?(expanded)
+
+      stamp = [File.mtime(expanded), File.size(expanded)]
+      cached = @parg_sources[expanded]
+      return cached[1] if cached && cached[0] == stamp
+
+      compiled = PargSource.new(expanded)
+      @parg_sources[expanded] = [stamp, compiled]
+      compiled
+    end
+
+    # ---- Read-only global content services ---------------------------------
 
     def language_ids
       case @global
       when ArtifactSet then [@global.language]
       when Catalog::Shareable then @global.language_ids
       else
-        raise ArgumentError, "unsupported global content: #{@global.class} " \
-                             "(expected Semalume::ArtifactSet or Semalume::Catalog::Shareable)"
+        raise ArgumentError, "no global content in this context " \
+                             "(use catalog.language_ids or wrap a Catalog::Shareable/ArtifactSet)"
       end
     end
 
@@ -55,7 +132,7 @@ module Semalume
         @global.language if name.to_s == @global.language
       when Catalog::Shareable then @global.resolve_language(name)
       else
-        raise ArgumentError, "unsupported global content: #{@global.class}"
+        raise ArgumentError, "no global content in this context"
       end
     end
 
@@ -75,7 +152,7 @@ module Semalume
 
         @global.runtime(name_or_id)
       else
-        raise ArgumentError, "unsupported global content: #{@global.class}"
+        raise ArgumentError, "no global content in this context"
       end
     end
 
@@ -92,12 +169,12 @@ module Semalume
       when Catalog::Shareable
         @global.theme_json(theme)
       else
-        raise ArgumentError, "unsupported global content: #{@global.class}"
+        raise ArgumentError, "no global content in this context"
       end
     end
 
     def vocabulary_json
-      @global.vocabulary_json or raise ArgumentError, "no vocabulary package in this context"
+      @global&.vocabulary_json or raise ArgumentError, "no vocabulary package in this context"
     end
 
     def css(theme: nil, scope: nil)
@@ -105,7 +182,7 @@ module Semalume
       when ArtifactSet then @global.css(theme: theme, scope: scope)
       when Catalog::Shareable then @global.css(theme: theme, scope: scope)
       else
-        raise ArgumentError, "unsupported global content: #{@global.class}"
+        raise ArgumentError, "no global content in this context"
       end
     end
   end
