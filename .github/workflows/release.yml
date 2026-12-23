@@ -32,8 +32,114 @@ jobs:
     with:
       version: ${{ inputs.version }}
       draft: ${{ inputs.draft }}
-      publish: true
+      publish: false
     permissions:
       contents: write
       id-token: write
       attestations: write
+
+  publish:
+    name: Publish gems and create release
+    needs: build-and-release
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cross-gem-*
+          merge-multiple: true
+          path: pkg/
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ruby41-gem-*
+          merge-multiple: true
+          path: pkg-ruby41/
+
+      - name: Use the Ruby 4.1 platform gems
+        run: cp pkg-ruby41/*.gem pkg/
+
+      - name: List built gems
+        run: ls -la pkg/
+
+      - name: Export dependency-graph SBOM
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/${GITHUB_REPOSITORY}/dependency-graph/sbom" --jq .sbom > "$RUNNER_TEMP/sbom.spdx.json" 2>/dev/null; then
+            cp "$RUNNER_TEMP/sbom.spdx.json" pkg/semalume-ruby.spdx.json
+            echo "exported pkg/semalume-ruby.spdx.json"
+          else
+            echo "::notice::dependency-graph SBOM is unavailable for this repository"
+          fi
+
+      - name: Generate release checksums
+        run: |
+          set -euo pipefail
+          (cd pkg && sha256sum *.gem > SHA256SUMS)
+          cat pkg/SHA256SUMS
+
+      - name: Attest gem artifacts
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: pkg/*.gem
+
+      - name: Configure RubyGems credentials (Trusted Publishing)
+        uses: rubygems/configure-rubygems-credentials@main
+
+      - name: Publish gems
+        run: |
+          set +e
+          final_exit=0
+          for gem in pkg/*.gem; do
+            [ -f "$gem" ] || continue
+            echo "Pushing $gem..."
+            gem push "$gem" 2>&1 | tee /tmp/push.out
+            gemerr=${PIPESTATUS[0]}
+            if [ "$gemerr" -ne 0 ]; then
+              if ! grep -q "Repushing of gem" /tmp/push.out; then
+                echo "::error::Failed to push $gem (exit code: $gemerr)"
+                final_exit=$gemerr
+              else
+                echo "Gem already pushed, continuing..."
+              fi
+            fi
+          done
+          exit $final_exit
+
+      - name: Tag the release with stamped version files
+        run: |
+          set -euo pipefail
+          ruby -e 'path = "lib/semalume/version.rb"; File.write(path, File.read(path).sub(/SOURCE_VERSION = "[^"]*"/, "SOURCE_VERSION = \"#{ENV["VERSION"]}\""))'
+          grep -q "SOURCE_VERSION = \"${VERSION}\"" lib/semalume/version.rb
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add lib/semalume/version.rb
+          git commit -m "Release v${VERSION}"
+          git tag "v${VERSION}"
+          git push origin "refs/tags/v${VERSION}"
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets=(pkg/*.gem pkg/SHA256SUMS)
+          if [ -f pkg/semalume-ruby.spdx.json ]; then assets+=(pkg/semalume-ruby.spdx.json); fi
+          if [ "${{ inputs.draft }}" = "true" ]; then
+            gh release create "v${VERSION}" "${assets[@]}" --verify-tag --draft --title "v${VERSION}" --notes "Precompiled platform release ${VERSION}"
+          else
+            gh release create "v${VERSION}" "${assets[@]}" --verify-tag --title "v${VERSION}" --notes "Precompiled platform release ${VERSION}"
+          fi
