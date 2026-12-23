@@ -82,46 +82,17 @@ jobs:
             only: [3.3, 3.4, 4.0, 4.1]
 
   data:
-    name: Build compiled data
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: "4.0"
-
-      - name: Resolve data cache inputs
-        id: cache-inputs
-        run: |
-          echo "grammars=$(git ls-remote https://github.com/semalume/grammars.git HEAD | cut -f1)" >> "$GITHUB_OUTPUT"
-          echo "themes=$(git ls-remote https://github.com/semalume/themes.git HEAD | cut -f1)" >> "$GITHUB_OUTPUT"
-
-      - name: Restore compiled data cache
-        id: data-cache
-        uses: actions/cache@v4
-        with:
-          path: data
-          key: compiled-data-${{ hashFiles('lib/**/*.rb', 'exe/**', 'Cargo.toml', 'Cargo.lock', 'ext/**') }}-${{ steps.cache-inputs.outputs.grammars }}-${{ steps.cache-inputs.outputs.themes }}
-
-      - name: Build compiled data
-        if: steps.data-cache.outputs.cache-hit != 'true'
-        run: |
-          git clone --depth 1 https://github.com/semalume/grammars.git "$RUNNER_TEMP/semalume-src/grammars"
-          git clone --depth 1 https://github.com/semalume/themes.git "$RUNNER_TEMP/semalume-src/themes"
-          gem install parsanol --no-document -v 1.8.20.7
-          ruby "$RUNNER_TEMP/semalume-src/grammars/tools/parsanol_sync.rb" \
-            --root "$RUNNER_TEMP/semalume-src/grammars" \
-            --fetch-pin "$RUNNER_TEMP/parsanol-grammars" --materialize --check
-          ruby -Ilib exe/semalume build --jobs 4 --roots "$RUNNER_TEMP/semalume-src" --vocabulary "$RUNNER_TEMP/semalume-src/grammars/vocabulary/semalume-vocabulary.json"
-          mkdir -p data
-          cp -R "$RUNNER_TEMP/semalume-src/build/artifacts/." data/
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: semalume-data
-          path: data/
-          if-no-files-found: error
+    # Canonical data build (grammars/.github/workflows/data-build.yml):
+    # compiles the registry once and emits the checksummed/signed
+    # semalume-data artifact consumed by every gem builder below.
+    uses: semalume/grammars/.github/workflows/data-build.yml@main
+    with:
+      ruby_ref: ${{ github.sha }}
+      attest: true
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
 
   build:
     name: Build native gems
@@ -141,7 +112,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: semalume-data
-          path: data/
+          path: semalume-data
+
+      - name: Install canonical data artifact
+        run: .github/scripts/install-data-artifact.sh semalume-data data
 
       - name: Set release version
         if: (inputs.version || '') != ''
@@ -207,7 +181,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: semalume-data
-          path: data/
+          path: semalume-data
+
+      - name: Install canonical data artifact
+        run: .github/scripts/install-data-artifact.sh semalume-data data
 
       - name: Set release version
         env:
@@ -264,7 +241,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: semalume-data
-          path: data/
+          path: semalume-data
+
+      - name: Install canonical data artifact
+        run: .github/scripts/install-data-artifact.sh semalume-data data
 
       - name: Set release version
         if: (inputs.version || '') != ''
@@ -298,7 +278,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: semalume-data
-          path: data/
+          path: semalume-data
+
+      - name: Install canonical data artifact
+        run: .github/scripts/install-data-artifact.sh semalume-data data
 
       - name: Set release version
         if: (inputs.version || '') != ''

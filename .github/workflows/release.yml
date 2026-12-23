@@ -20,6 +20,7 @@ on:
 permissions:
   contents: write
   id-token: write
+  attestations: write
 
 concurrency:
   group: release
@@ -35,3 +36,4 @@ jobs:
     permissions:
       contents: write
       id-token: write
+      attestations: write
