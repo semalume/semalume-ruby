@@ -17,7 +17,7 @@ module Semalume
                  [--vocabulary PATH] [--build-dir DIR] [--theme T] [--lint L]
                  [--grammar G] [--languages-dir DIR]
                                                           validate a compiled package, artifact pair or language directory
-        build [--vocabulary PATH] [--roots DIR]           compile all DSL sources to build outputs
+        build [--vocabulary PATH] [--roots DIR] [--jobs N] compile all DSL sources to build outputs
         version                                           print compiler version
         data <command> [options]                          manage the shared Semalume data cache
           install <id> [--registry URL] [--version V] [--bundle PATH] [--offline]
@@ -342,15 +342,21 @@ module Semalume
         vocabulary: ENV["SEMALUME_VOCABULARY"] || "grammars/vocabulary/semalume-vocabulary.json",
         roots: Dir.pwd,
         only: "all",
+        jobs: nil,
       }
       parser = OptionParser.new do |o|
         o.on("--vocabulary PATH") { |value| opts[:vocabulary] = value }
         o.on("--roots DIR") { |value| opts[:roots] = value }
         o.on("--only WHAT") { |value| opts[:only] = value }
+        o.on("--jobs N", Integer) { |value| opts[:jobs] = value }
       end
       parser.parse!(argv)
       unless %w[all languages formatting themes].include?(opts[:only])
         @stderr.puts "error: --only must be one of all, languages, formatting, themes"
+        return 64
+      end
+      if opts[:jobs] && opts[:jobs] < 1
+        @stderr.puts "error: --jobs must be a positive integer"
         return 64
       end
       unless argv.empty?
@@ -364,7 +370,8 @@ module Semalume
         built["languages"] = Builder.build_languages(
           languages_dir: File.join(roots, "grammars", "languages"),
           out_dir: File.join(roots, "build", "artifacts", "languages"),
-          vocabulary_path: vocabulary_path
+          vocabulary_path: vocabulary_path,
+          jobs: opts[:jobs]
         )
       end
       if opts[:only] == "all" || opts[:only] == "formatting"
