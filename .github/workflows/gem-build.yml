@@ -145,13 +145,19 @@ jobs:
           platform: ${{ matrix.ruby-platform }}
           tag: "docker-rake-compiler-dock-1.13"
 
+      - name: Label glibc gems as -linux-gnu
+        id: package-gem
+        run: |
+          gem_path="$(ruby .github/scripts/relabel_platform_gem.rb "${{ steps.cross-gem.outputs.gem-path }}")"
+          echo "gem-path=$gem_path" >> "$GITHUB_OUTPUT"
+
       - name: Assert the native extension and data ride the gem
-        run: ruby .github/scripts/assert_bundled_engine.rb ${{ steps.cross-gem.outputs.gem-path }}
+        run: ruby .github/scripts/assert_bundled_engine.rb ${{ steps.package-gem.outputs.gem-path }}
 
       - uses: actions/upload-artifact@v4
         with:
           name: cross-gem-${{ matrix.ruby-platform }}
-          path: pkg/*-${{ matrix.ruby-platform }}.gem
+          path: ${{ steps.package-gem.outputs.gem-path }}
           if-no-files-found: error
 
   ruby41:
@@ -211,22 +217,24 @@ jobs:
 
       - name: Add the Ruby 4.1 library to the platform gem
         run: |
+          gem_file="$(find pkg-cross -maxdepth 1 -name '*.gem' | head -n 1)"
+          test -n "$gem_file"
           native="$(find lib/semalume -maxdepth 1 -name 'semalume_native.*' | head -n 1)"
           test -n "$native"
           rel="lib/semalume/4.1/$(basename "$native")"
           ruby .github/scripts/inject_native.rb \
-            pkg-cross/semalume-*-${{ matrix.platform }}.gem \
+            "$gem_file" \
             "$native" \
             "$rel" \
             pkg/
 
       - name: Assert the native extension and data ride the gem
-        run: ruby .github/scripts/assert_bundled_engine.rb pkg/*-${{ matrix.platform }}.gem
+        run: ruby .github/scripts/assert_bundled_engine.rb pkg/*.gem
 
       - uses: actions/upload-artifact@v4
         with:
           name: ruby41-gem-${{ matrix.platform }}
-          path: pkg/*-${{ matrix.platform }}.gem
+          path: pkg/*.gem
           if-no-files-found: error
 
   stub-x64-mingw32:
