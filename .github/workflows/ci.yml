@@ -30,8 +30,6 @@ jobs:
       fail-fast: false
       matrix:
         ruby-version: ["3.4", "4.0", "4.1"]
-    # 4.1 is experimental until GA (fleet: metanorma/metanorma#1928).
-    continue-on-error: ${{ matrix.ruby-version == '4.1' }}
     env:
       WORKSPACE: ${{ github.workspace }}
     steps:
@@ -95,8 +93,6 @@ jobs:
       fail-fast: false
       matrix:
         ruby-version: ["3.4", "4.0", "4.1"]
-    # 4.1 is experimental until GA (fleet: metanorma/metanorma#1928).
-    continue-on-error: ${{ matrix.ruby-version == '4.1' }}
     env:
       WORKSPACE: ${{ github.workspace }}
     steps:
