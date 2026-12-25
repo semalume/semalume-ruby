@@ -128,15 +128,17 @@ jobs:
       # Ruby 4.1 platform gems: rb_sys 0.9.130 pins rake-compiler-dock 1.12.0,
       # whose cross-rubies map and image have no Ruby 4.1. The rc2 dock image
       # is published in the rbsys/* repositories as
-      # `docker-rake-compiler-dock-1.13` and carries 4.1.0 (preview1). Pass
-      # its ruby set via RUBY_CC_VERSION, which rb-sys-dock reads directly
+      # `docker-rake-compiler-dock-1.13` and carries 4.1.0 (preview1, ABI 5).
+      # Pass its ruby set via RUBY_CC_VERSION, which rb-sys-dock reads directly
       # when --ruby-versions is omitted (the --ruby-versions resolver would
       # read the pinned 1.12.0 map and reject 4.1), and select the image with
       # tag. The 4.1 library this builds is replaced in the ruby41 job below
-      # with one built against the current Ruby 4.1 preview, because
-      # preview Rubies bump RUBY_ABI_VERSION and reject a binary built
-      # against an earlier preview. Drop this when a stable rb_sys ships a
-      # 4.1-capable dock.
+      # with one built against Ruby 4.1.0 final (ABI 8 — what preview2
+      # declared too), because a released Ruby does not gate the ABI but the
+      # preview1 binary targets the superseded ABI 5. Ruby 4.1.0 final dock
+      # images are in progress upstream (rake-compiler/rake-compiler-dock#222,
+      # PR #226, stable v1.13.0 pending); switch to the stable image's
+      # cross rubies and drop this workaround when it ships.
       - uses: oxidize-rb/actions/cross-gem@v1.5.0
         env:
           RUBY_CC_VERSION: "4.1.0:4.0.7:3.4.11:3.3.12"
@@ -180,9 +182,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Ruby 4.1.0 final (GA 2026-12-25, ABI 8); setup-ruby v1.350.0+ serves it
+      # (macOS and Linux only — Windows 4.1 binaries are still pending).
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "4.1.0-preview2"
+          ruby-version: "4.1.0"
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -205,11 +209,10 @@ jobs:
       - name: Build native extension
         run: rake compile
 
-      # The cross-gem image's Ruby 4.1 is 4.1.0-preview1; each 4.1 preview
-      # bumps RUBY_ABI_VERSION and Ruby rejects an extension built against a
-      # different preview ("incompatible ABI version of binary"). Swap the
-      # 4.1 library in the platform gem for the one built here against the
-      # current 4.1 preview.
+      # The cross-gem image's Ruby 4.1 is 4.1.0-preview1 (ABI 5); Ruby 4.1.0
+      # final is ABI 8 and rejects that binary ("incompatible ABI version of
+      # binary"). Swap the 4.1 library in the platform gem for the one built
+      # here against Ruby 4.1.0 final.
       - uses: actions/download-artifact@v4
         with:
           name: cross-gem-${{ matrix.platform }}
@@ -327,9 +330,7 @@ jobs:
       fail-fast: false
       matrix:
         ruby-version: ["3.4", "4.1"]
-    # 4.1 is experimental until GA (fleet: metanorma/metanorma#1928); a release
-    # build gates on it.
-    continue-on-error: ${{ (inputs.version || '') == '' && matrix.ruby-version == '4.1' }}
+    # Ruby 4.1.0 is GA (2026-12-25); the 4.1 leg is required (fleet: #1928).
     steps:
       - uses: actions/checkout@v4
 
