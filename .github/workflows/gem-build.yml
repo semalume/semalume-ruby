@@ -357,7 +357,6 @@ jobs:
       fail-fast: false
       matrix:
         ruby-version: ["3.4", "4.1"]
-    continue-on-error: ${{ (inputs.version || '') == '' && matrix.ruby-version == '4.1' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -384,7 +383,6 @@ jobs:
       fail-fast: false
       matrix:
         ruby-version: ["3.4", "4.1"]
-    continue-on-error: ${{ (inputs.version || '') == '' && matrix.ruby-version == '4.1' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -411,7 +409,6 @@ jobs:
       fail-fast: false
       matrix:
         ruby-version: ["3.4", "4.1"]
-    continue-on-error: ${{ (inputs.version || '') == '' && matrix.ruby-version == '4.1' }}
     steps:
       - uses: actions/checkout@v4
 
