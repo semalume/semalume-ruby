@@ -4,8 +4,8 @@ description: >-
   Build the rb-sys cross-build image for one ruby-platform on a
   rake-compiler-dock base the published rbsys/* images do not carry yet, and
   export RCD_IMAGE so oxidize-rb/actions/cross-gem runs inside it. The image
-  is oxidize-rb/rb-sys's docker/ recipe at a pinned commit; only its FROM
-  line moves to the given base, plus one layer that makes the osxcross
+  is the vendored oxidize-rb/rb-sys docker/ recipe (recipe/REVISION); only its
+  FROM line moves to the given base, plus one layer that makes the osxcross
   wrappers executable outside a shell and visible on PATH.
 inputs:
   platform:
@@ -13,9 +13,6 @@ inputs:
     required: true
   base:
     description: "rake-compiler-dock-image version; the -mri-<platform> suffix is appended"
-    required: true
-  recipe-rev:
-    description: "oxidize-rb/rb-sys commit providing docker/Dockerfile.<platform> and docker/setup/"
     required: true
   rust-toolchain:
     description: "The Rust toolchain the image installs (the recipe's default is the floating `stable`)"
@@ -34,7 +31,6 @@ runs:
       env:
         PLATFORM: ${{ inputs.platform }}
         BASE: ${{ inputs.base }}
-        RECIPE_REV: ${{ inputs.recipe-rev }}
         RUST_TOOLCHAIN: ${{ inputs.rust-toolchain }}
       run: |
         set -euo pipefail
@@ -49,17 +45,13 @@ runs:
           *) recipe="$PLATFORM" ;;
         esac
 
-        recipe_url="https://raw.githubusercontent.com/oxidize-rb/rb-sys/$RECIPE_REV/docker"
-        # Ten platform jobs fetch the recipe at once; raw.githubusercontent.com
-        # answers 503 to a burst, so retry.
-        fetch() { curl -fsSL --retry 6 --retry-all-errors --retry-delay 3 --connect-timeout 20 "$1" -o "$2"; }
+        recipe_dir="$GITHUB_ACTION_PATH/recipe/docker"
+        test -f "$recipe_dir/Dockerfile.$recipe"
         context="$RUNNER_TEMP/rb-sys-dock/$recipe"
         mkdir -p "$context/setup"
-        fetch "$recipe_url/Dockerfile.$recipe" "$context/Dockerfile.$recipe"
-        for script in lib.sh osxcross-shebang.sh rustup.sh rubygems.sh cmake.sh rubybashrc.sh rb-sys-dock.sh delete-unused-files.sh; do
-          fetch "$recipe_url/setup/$script" "$context/setup/$script"
-          chmod +x "$context/setup/$script"
-        done
+        cp "$recipe_dir/Dockerfile.$recipe" "$context/Dockerfile.$recipe"
+        cp "$recipe_dir/setup/"* "$context/setup/"
+        chmod +x "$context/setup/"*
 
         base_image="ghcr.io/rake-compiler/rake-compiler-dock-image:$BASE-mri-$recipe"
         sed -i "s|^FROM .*|FROM $base_image|" "$context/Dockerfile.$recipe"

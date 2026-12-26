@@ -67,22 +67,21 @@ permissions:
 # (ABI 5), which Ruby 4.1.0 final (ABI 8, the ABI preview2 declares too)
 # would load silently against a superseded ABI; rake-compiler-dock 1.13.0
 # (stable, 2026-12-26) carries the 4.1.0 final cross rubies (#226) and every
-# 1.13.0-mri-<platform> base exists on ghcr.io. Each build job builds
-# oxidize-rb/rb-sys's image recipe at the pinned commit on that base
-# (actions/rb-sys-dock-image).
+# 1.13.0-mri-<platform> base exists on ghcr.io. Each build job builds the
+# vendored rb-sys image recipe (actions/rb-sys-dock-image/recipe, revision in
+# recipe/REVISION) on that base.
 #
 # The recipe installs the floating `stable` toolchain; pin the compiler the
 # shipped binaries are built with instead (bump deliberately, not passively).
 env:
   RB_SYS_DOCK_BASE: "1.13.0"
-  RB_SYS_DOCK_RECIPE_REV: "89f7dd964034567155c3dbf9a296402058659a1e"
   RB_SYS_DOCK_RUST_TOOLCHAIN: "1.100.1"
 
 jobs:
   ci-data:
     runs-on: ubuntu-22.04
     outputs:
-      result: ${{ steps.fetch.outputs.result }}
+      result: ${{ steps.matrix.outputs.result }}
     steps:
       - uses: actions/checkout@v4
 
@@ -93,13 +92,11 @@ jobs:
       - name: Assert the workspace lock is consistent with the manifests
         run: cargo metadata --locked --format-version 1 > /dev/null
 
-      - id: fetch
-        uses: oxidize-rb/actions/fetch-ci-data@v1
-        with:
-          supported-ruby-platforms: |
-            exclude: [x64-mingw32]
-          stable-ruby-versions: |
-            only: [3.3, 3.4, 4.0, 4.1]
+      # Deterministic gem matrix (the rb-sys platform set minus x64-mingw32);
+      # no external matrix fetch, which raw.githubusercontent.com rate-limits.
+      - id: matrix
+        run: |
+          echo 'result={"supported-ruby-platforms":["arm-linux","arm-linux-musl","aarch64-linux","aarch64-linux-musl","arm64-darwin","x64-mingw-ucrt","aarch64-mingw-ucrt","x86_64-darwin","x86_64-linux","x86_64-linux-musl"]}' >> "$GITHUB_OUTPUT"
 
   data:
     # Canonical data build (grammars/.github/workflows/data-build.yml):
@@ -150,7 +147,6 @@ jobs:
         with:
           platform: ${{ matrix.ruby-platform }}
           base: ${{ env.RB_SYS_DOCK_BASE }}
-          recipe-rev: ${{ env.RB_SYS_DOCK_RECIPE_REV }}
           rust-toolchain: ${{ env.RB_SYS_DOCK_RUST_TOOLCHAIN }}
 
       # The cross ruby set: 4.1.0 on every platform except mingw-ucrt.
@@ -182,6 +178,9 @@ jobs:
         id: cross-gem
         with:
           platform: ${{ matrix.ruby-platform }}
+          # Caches from the preview1-image builds carry stale rb-sys artifacts.
+          cache-version: rcd-1-13-0-v3
+          cache-save-always: false
 
       - name: Label glibc gems as -linux-gnu
         id: package-gem
