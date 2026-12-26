@@ -81,7 +81,7 @@ jobs:
   ci-data:
     runs-on: ubuntu-22.04
     outputs:
-      result: ${{ steps.fetch.outputs.result }}
+      result: ${{ steps.matrix.outputs.result }}
     steps:
       - uses: actions/checkout@v4
 
@@ -92,13 +92,11 @@ jobs:
       - name: Assert the workspace lock is consistent with the manifests
         run: cargo metadata --locked --format-version 1 > /dev/null
 
-      - id: fetch
-        uses: oxidize-rb/actions/fetch-ci-data@v1
-        with:
-          supported-ruby-platforms: |
-            exclude: [x64-mingw32]
-          stable-ruby-versions: |
-            only: [3.3, 3.4, 4.0, 4.1]
+      # Deterministic gem matrix (the rb-sys platform set minus x64-mingw32);
+      # no external matrix fetch, which raw.githubusercontent.com rate-limits.
+      - id: matrix
+        run: |
+          echo 'result={"supported-ruby-platforms":["arm-linux","arm-linux-musl","aarch64-linux","aarch64-linux-musl","arm64-darwin","x64-mingw-ucrt","aarch64-mingw-ucrt","x86_64-darwin","x86_64-linux","x86_64-linux-musl"]}' >> "$GITHUB_OUTPUT"
 
   data:
     # Canonical data build (grammars/.github/workflows/data-build.yml):
