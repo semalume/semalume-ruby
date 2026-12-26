@@ -5,8 +5,9 @@ name: Build gems
 # release.yml) the release itself. Release-only behaviour is gated on the
 # version/publish inputs so `gem-build` and `release` cannot drift:
 # - version input stamps lib/semalume/version.rb in every gem builder;
-# - ruby41 + ruby41-gem-* artifacts and 4.1 smoke legs run only with a
-#   version input;
+# - ruby41 builds the Ruby 4.1.0-final library on every build, and the 4.1
+#   smoke legs install those ruby41-gem-* artifacts (the gems a release
+#   ships), never the cross-gem image's preview1 (ABI 5) library;
 # - publish: true runs the release job (gem push + GitHub release).
 
 on:
@@ -164,7 +165,6 @@ jobs:
 
   ruby41:
     name: Build Ruby 4.1 library (${{ matrix.platform }})
-    if: (inputs.version || '') != ''
     needs: [data, build]
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -199,6 +199,7 @@ jobs:
         run: .github/scripts/install-data-artifact.sh semalume-data data
 
       - name: Set release version
+        if: (inputs.version || '') != ''
         env:
           VERSION: ${{ inputs.version }}
         run: ruby -e 'path = "lib/semalume/version.rb"; File.write(path, File.read(path).sub(/SOURCE_VERSION = "[^"]*"/, "SOURCE_VERSION = \"#{ENV["VERSION"]}\""))'
@@ -340,7 +341,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ (inputs.version || '') != '' && 'ruby41-gem-x86_64-linux' || 'cross-gem-x86_64-linux' }}
+          name: ruby41-gem-x86_64-linux
           path: pkg/
 
       - name: Install and test gem
@@ -366,7 +367,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ (inputs.version || '') != '' && 'ruby41-gem-aarch64-linux' || 'cross-gem-aarch64-linux' }}
+          name: ruby41-gem-aarch64-linux
           path: pkg/
 
       - name: Install and test gem
@@ -392,7 +393,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ (inputs.version || '') != '' && 'ruby41-gem-arm64-darwin' || 'cross-gem-arm64-darwin' }}
+          name: ruby41-gem-arm64-darwin
           path: pkg/
 
       - name: Install and test gem
@@ -418,7 +419,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ (inputs.version || '') != '' && 'ruby41-gem-x86_64-darwin' || 'cross-gem-x86_64-darwin' }}
+          name: ruby41-gem-x86_64-darwin
           path: pkg/
 
       - name: Install and test gem
