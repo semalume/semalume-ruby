@@ -46,6 +46,7 @@ runs:
         esac
 
         recipe_dir="$GITHUB_ACTION_PATH/recipe/docker"
+        test -f "$recipe_dir/Dockerfile.$recipe"
         context="$RUNNER_TEMP/rb-sys-dock/$recipe"
         mkdir -p "$context/setup"
         cp "$recipe_dir/Dockerfile.$recipe" "$context/Dockerfile.$recipe"
