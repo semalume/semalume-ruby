@@ -6,11 +6,11 @@
 #
 # Usage: inject_native.rb GEM_FILE SOURCE_FILE RELATIVE_PATH OUTPUT_DIR
 #
-# Used by the release workflow to swap the Ruby 4.1 native extension that
-# the cross-gem image built against Ruby 4.1.0-preview1 for the one built
-# natively against the Ruby 4.1 preview the gems are installed on: preview
-# Rubies carry a per-preview ABI check, so a binary built against an older
-# preview is rejected at load time.
+# Used by the gem-build workflow to swap the Ruby 4.1 native extension that
+# the cross-gem image built against Ruby 4.1.0-preview1 (ABI 5) for the one
+# built natively against Ruby 4.1.0 final (ABI 8). Final does not define
+# RUBY_ABI_VERSION, so the mismatched preview1 binary is not rejected at
+# load time and crashes at runtime.
 
 require "fileutils"
 require "rubygems/package"

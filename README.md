@@ -232,17 +232,21 @@ per-platform gems under `lib/semalume/<ruby-abi>/semalume_native.<dlext>`.
 
 ## Ruby 4.1 and Ractors
 
-Ruby >= 3.3 is supported; CI and release matrices cover 3.3, 3.4, 4.0, and 4.1 (experimental
-until Ruby 4.1 GA). Native gems for Ruby 4.1 are cross-built with
-`oxidize-rb/actions/cross-gem` using the `docker-rake-compiler-dock-1.13` image with
-`RUBY_CC_VERSION` set explicitly (rb_sys 0.9.130 pins rake-compiler-dock 1.12.0, whose image
-has no Ruby 4.1). That image carries Ruby 4.1.0-preview1, and preview Rubies bump
-`RUBY_ABI_VERSION`, so its 4.1 extension is replaced in the platform gems for
-`x86_64-linux`, `aarch64-linux`, `arm64-darwin`, and `x86_64-darwin` by one built natively
-against the current Ruby 4.1 preview (`ruby41` release job). Cargo pins rb-sys to rev
-`abec4877` for the Ruby 4.1 `rb_matchext_struct`
-header fix and the arm-linux lld fix, and enables rb-sys's `stable-api-compiled-fallback`
-feature for preview Ruby headers.
+Ruby >= 3.3 is supported; CI and release matrices cover 3.3, 3.4, 4.0, and 4.1. Native gems
+for Ruby 4.1 are cross-built with `oxidize-rb/actions/cross-gem` using the
+`docker-rake-compiler-dock-1.13` rbsys image with `RUBY_CC_VERSION` set explicitly (rb_sys
+0.9.130 pins rake-compiler-dock 1.12.0, whose image has no Ruby 4.1). That rbsys image is
+still the 2026-12-07 build from rake-compiler-dock 1.13.0.rc1 and carries Ruby
+4.1.0-preview1 (ABI 5); rake-compiler-dock 1.13.0 (Ruby 4.1.0 final, ABI 8) has not yet
+been published to rbsys. A Ruby 4.1.0 final runtime does not define `RUBY_ABI_VERSION`, so
+it loads the preview1 binary without the ABI gate instead of rejecting it, and the
+mismatched extension crashes at runtime (a segfault was seen on macOS). The 4.1 extension
+is therefore replaced in the platform gems for `x86_64-linux`, `aarch64-linux`,
+`arm64-darwin`, and `x86_64-darwin` by one built natively against Ruby 4.1.0 final (the
+`ruby41` job); the other cross-gem platforms keep the image's 4.1.0-preview1 build. Cargo
+pins rb-sys to rev `abec4877` for the Ruby 4.1 `rb_matchext_struct` header fix and the
+arm-linux lld fix, and enables rb-sys's `stable-api-compiled-fallback` feature for preview
+Ruby headers.
 
 The native extension and Ruby model stack (`Runtime`, `PargSource`/`Compiler`, `ModelDSL`,
 `Builder`, validators, `Catalog`, data layer) are Ractor-safe: caches are Ractor-local,
