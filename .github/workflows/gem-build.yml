@@ -68,7 +68,8 @@ permissions:
 # would load silently against a superseded ABI; rake-compiler-dock 1.13.0
 # (stable, 2026-12-26) carries the 4.1.0 final cross rubies (#226) and every
 # 1.13.0-mri-<platform> base exists on ghcr.io. Each build job builds the
-# vendored rb-sys image recipe (actions/rb-sys-dock-image/recipe) on that base.
+# vendored rb-sys image recipe (actions/rb-sys-dock-image/recipe, revision in
+# recipe/REVISION) on that base.
 #
 # The recipe installs the floating `stable` toolchain; pin the compiler the
 # shipped binaries are built with instead (bump deliberately, not passively).
