@@ -232,17 +232,16 @@ per-platform gems under `lib/semalume/<ruby-abi>/semalume_native.<dlext>`.
 
 ## Ruby 4.1 and Ractors
 
-Ruby >= 3.3 is supported; CI and release matrices cover 3.3, 3.4, 4.0, and 4.1 (experimental
-until Ruby 4.1 GA). Native gems for Ruby 4.1 are cross-built with
-`oxidize-rb/actions/cross-gem` using the `docker-rake-compiler-dock-1.13` image with
-`RUBY_CC_VERSION` set explicitly (rb_sys 0.9.130 pins rake-compiler-dock 1.12.0, whose image
-has no Ruby 4.1). That image carries Ruby 4.1.0-preview1, and preview Rubies bump
-`RUBY_ABI_VERSION`, so its 4.1 extension is replaced in the platform gems for
-`x86_64-linux`, `aarch64-linux`, `arm64-darwin`, and `x86_64-darwin` by one built natively
-against the current Ruby 4.1 preview (`ruby41` release job). Cargo pins rb-sys to rev
-`abec4877` for the Ruby 4.1 `rb_matchext_struct`
-header fix and the arm-linux lld fix, and enables rb-sys's `stable-api-compiled-fallback`
-feature for preview Ruby headers.
+Ruby >= 3.3 is supported; CI and release matrices cover 3.3, 3.4, 4.0, and 4.1 (GA
+2026-12-25). Native gems for Ruby 4.1 are cross-built with
+`oxidize-rb/actions/cross-gem` on the rake-compiler-dock 1.13.0 base, which carries the
+Ruby 4.1.0 final cross rubies (`RUBY_CC_VERSION` set explicitly — rb_sys 0.9.130 pins
+rake-compiler-dock 1.12.0, whose image has no Ruby 4.1). The x64-mingw-ucrt gem has no
+Ruby 4.1 build: Ruby 4.1 makes `rb_len_t` 64-bit on 64-bit Windows, which magnus 0.9 does
+not carry yet, so Ruby 4.1 on Windows uses the pure-Ruby engine. Cargo pins rb-sys to rev
+`abec4877` for the Ruby 4.1 `rb_matchext_struct` header fix and the arm-linux lld fix, and
+enables rb-sys's `stable-api-compiled-fallback` feature for the Ruby 4.1 stable-API
+surface.
 
 The native extension and Ruby model stack (`Runtime`, `PargSource`/`Compiler`, `ModelDSL`,
 `Builder`, validators, `Catalog`, data layer) are Ractor-safe: caches are Ractor-local,
