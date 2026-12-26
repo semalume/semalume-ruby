@@ -7,7 +7,8 @@ name: Build gems
 # - version input stamps lib/semalume/version.rb in every gem builder;
 # - ruby41 builds the Ruby 4.1.0-final library on every build, and the 4.1
 #   smoke legs install those ruby41-gem-* artifacts (the gems a release
-#   ships), never the cross-gem image's preview1 (ABI 5) library;
+#   ships), never the cross-gem image's preview1 (ABI 5) library (the rbsys
+#   images are still built from rake-compiler-dock 1.13.0.rc1);
 # - publish: true runs the release job (gem push + GitHub release).
 
 on:
@@ -127,19 +128,24 @@ jobs:
         run: ruby -e 'path = "lib/semalume/version.rb"; File.write(path, File.read(path).sub(/SOURCE_VERSION = "[^"]*"/, "SOURCE_VERSION = \"#{ENV["VERSION"]}\""))'
 
       # Ruby 4.1 platform gems: rb_sys 0.9.130 pins rake-compiler-dock 1.12.0,
-      # whose cross-rubies map and image have no Ruby 4.1. The rc2 dock image
-      # is published in the rbsys/* repositories as
-      # `docker-rake-compiler-dock-1.13` and carries 4.1.0 (preview1, ABI 5).
-      # Pass its ruby set via RUBY_CC_VERSION, which rb-sys-dock reads directly
-      # when --ruby-versions is omitted (the --ruby-versions resolver would
-      # read the pinned 1.12.0 map and reject 4.1), and select the image with
-      # tag. The 4.1 library this builds is replaced in the ruby41 job below
-      # with one built against Ruby 4.1.0 final (ABI 8 — what preview2
-      # declared too), because a released Ruby does not gate the ABI but the
-      # preview1 binary targets the superseded ABI 5. Ruby 4.1.0 final dock
-      # images are in progress upstream (rake-compiler/rake-compiler-dock#222,
-      # PR #226, stable v1.13.0 pending); switch to the stable image's
-      # cross rubies and drop this workaround when it ships.
+      # whose cross-rubies map and image have no Ruby 4.1. rake-compiler-dock
+      # 1.13.0 (Ruby 4.1.0 final) was released 2026-12-26, but the rbsys/*
+      # images cross-gem pulls are not rebuilt from it yet: the
+      # `docker-rake-compiler-dock-1.13` tag is still the 2026-12-07 build of
+      # rake-compiler-dock 1.13.0.rc1 (rb-sys branch
+      # `docker-rake-compiler-dock-1.13`, oxidize-rb/rb-sys#816) and carries
+      # 4.1.0-preview1 (ABI 5). Pass its ruby set via RUBY_CC_VERSION, which
+      # rb-sys-dock reads directly when --ruby-versions is omitted (the
+      # --ruby-versions resolver would read the pinned 1.12.0 map and reject
+      # 4.1), and select the image with tag. The 4.1 library this builds is
+      # replaced in the ruby41 job below with one built against Ruby 4.1.0
+      # final (ABI 8 — what preview2 declared too): final no longer defines
+      # RUBY_ABI_VERSION, so it does not reject the preview1 binary at load
+      # time and the mismatched extension crashes (segfault observed on
+      # macOS). Once rbsys publishes images built from rake-compiler-dock
+      # 1.13.0 (a rebuild of `docker-rake-compiler-dock-1.13`, or a new
+      # `docker-rake-compiler-dock-1.13.0` tag, carrying 4.1.0 final), switch
+      # `tag` to one and drop the RUBY_CC_VERSION override and ruby41 splice.
       - uses: oxidize-rb/actions/cross-gem@v1.5.0
         env:
           RUBY_CC_VERSION: "4.1.0:4.0.7:3.4.11:3.3.12"
@@ -211,9 +217,11 @@ jobs:
         run: rake compile
 
       # The cross-gem image's Ruby 4.1 is 4.1.0-preview1 (ABI 5); Ruby 4.1.0
-      # final is ABI 8 and rejects that binary ("incompatible ABI version of
-      # binary"). Swap the 4.1 library in the platform gem for the one built
-      # here against Ruby 4.1.0 final.
+      # final is ABI 8 (it does not define RUBY_ABI_VERSION, so the preview1
+      # binary is not rejected at load time and crashes at runtime — seen as a
+      # segfault on macOS). Swap the 4.1 library in the platform gem for the
+      # one built here against Ruby 4.1.0 final; drop the splice once the
+      # rbsys image is built from rake-compiler-dock 1.13.0 (build job above).
       - uses: actions/download-artifact@v4
         with:
           name: cross-gem-${{ matrix.platform }}
