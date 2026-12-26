@@ -182,6 +182,8 @@ jobs:
         id: cross-gem
         with:
           platform: ${{ matrix.ruby-platform }}
+          # Caches from the preview1-image builds carry stale rb-sys artifacts.
+          cache-version: rcd-1-13-0
 
       - name: Label glibc gems as -linux-gnu
         id: package-gem
