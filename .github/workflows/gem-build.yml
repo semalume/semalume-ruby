@@ -67,15 +67,13 @@ permissions:
 # (ABI 5), which Ruby 4.1.0 final (ABI 8, the ABI preview2 declares too)
 # would load silently against a superseded ABI; rake-compiler-dock 1.13.0
 # (stable, 2026-12-26) carries the 4.1.0 final cross rubies (#226) and every
-# 1.13.0-mri-<platform> base exists on ghcr.io. Each build job builds
-# oxidize-rb/rb-sys's image recipe at the pinned commit on that base
-# (actions/rb-sys-dock-image).
+# 1.13.0-mri-<platform> base exists on ghcr.io. Each build job builds the
+# vendored rb-sys image recipe (actions/rb-sys-dock-image/recipe) on that base.
 #
 # The recipe installs the floating `stable` toolchain; pin the compiler the
 # shipped binaries are built with instead (bump deliberately, not passively).
 env:
   RB_SYS_DOCK_BASE: "1.13.0"
-  RB_SYS_DOCK_RECIPE_REV: "89f7dd964034567155c3dbf9a296402058659a1e"
   RB_SYS_DOCK_RUST_TOOLCHAIN: "1.100.1"
 
 jobs:
@@ -150,7 +148,6 @@ jobs:
         with:
           platform: ${{ matrix.ruby-platform }}
           base: ${{ env.RB_SYS_DOCK_BASE }}
-          recipe-rev: ${{ env.RB_SYS_DOCK_RECIPE_REV }}
           rust-toolchain: ${{ env.RB_SYS_DOCK_RUST_TOOLCHAIN }}
 
       # The cross ruby set: 4.1.0 on every platform except mingw-ucrt.
@@ -183,7 +180,8 @@ jobs:
         with:
           platform: ${{ matrix.ruby-platform }}
           # Caches from the preview1-image builds carry stale rb-sys artifacts.
-          cache-version: rcd-1-13-0
+          cache-version: rcd-1-13-0-v2
+          cache-save-always: false
 
       - name: Label glibc gems as -linux-gnu
         id: package-gem
