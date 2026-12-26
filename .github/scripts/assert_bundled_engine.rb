@@ -10,8 +10,14 @@ require "rubygems/package"
 RUBY_VERSIONS = %w[3.3 3.4 4.0 4.1].freeze
 ENGINELESS = %w[ruby x64-mingw32].freeze
 # Windows ARM64 has no Ruby 3.3 build in the cross-gem image: rake-compiler
-# builds the extension for 3.4 and 4.0 alone.
+# builds the extension for 3.4 and 4.0 alone. x64-mingw-ucrt has no Ruby 4.1
+# build: Ruby 4.1 makes rb_len_t 64-bit on 64-bit Windows (NEWS Feature
+# #22400), the dock builds its mingw cross rubies with SIZEOF_RB_LEN_T=8,
+# and magnus (0.9.x) passes c_long (32-bit there) for every length argument —
+# the Windows platform gems keep the 3.3-4.0 binaries and Ruby 4.1 on
+# Windows runs the pure-Ruby engine.
 EXTENSION_VERSIONS = {
+  "x64-mingw-ucrt" => %w[3.3 3.4 4.0],
   "aarch64-mingw-ucrt" => %w[3.4 4.0],
   "arm64-mingw-ucrt" => %w[3.4 4.0]
 }.freeze
