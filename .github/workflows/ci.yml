@@ -168,6 +168,9 @@ jobs:
         working-directory: semalume-ruby
         run: .github/scripts/install-data-artifact.sh "$WORKSPACE/semalume-data" "$WORKSPACE/build/artifacts"
 
+      - name: Checkout grammars sibling
+        run: git clone --depth 1 https://github.com/semalume/grammars.git "$WORKSPACE/grammars"
+
       - name: Catalog specs
         working-directory: semalume-ruby
         run: ruby -Ilib spec/semalume_catalog_spec.rb
