@@ -335,11 +335,11 @@ in `spec/semalume_compiler_spec.rb` asserts the highlighting-only path stays pat
 
 `Semalume::Runtime` binds every engine surface the Ruby platform ships, in both a typed and a
 raw-JSON form with identical inputs across runtimes: `tokenize`/`tokenize_json`,
-`semantic_stream`/`semantic_stream_json`, `semantic_tokens`/`semantic_tokens_json`,
-`editor_tokens`/`editor_tokens_json`, `format`/`format_json`, `cst`/`cst_json`,
-`render_html`, `render_ansi`, `render_latex`, `render_pdf`, `render_docx`, `render_docx_xml`,
-`present_json`, and `Runtime.render_css`. The typed wrappers (`TokenStream`, `SemanticStream`,
-`FormatResult`, `Cst`, ...) are thin readers over the canonical JSON payloads.
+`tokenize_batch`/`tokenize_batch_json`, `precompile`, `semantic_stream`/`semantic_stream_json`,
+`semantic_tokens`/`semantic_tokens_json`, `editor_tokens`/`editor_tokens_json`, `format`/`format_json`,
+`cst`/`cst_json`, `render_html`, `render_ansi`, `render_latex`, `render_pdf`, `render_docx`,
+`render_docx_xml`, `present_json`, and `Runtime.render_css`. The typed wrappers (`TokenStream`,
+`SemanticStream`, `FormatResult`, `Cst`, ...) are thin readers over the canonical JSON payloads.
 
 Incremental reparse, the workspace semantic index (symbols, definitions/references, rename,
 SCIP/LSIF export), and the LSP/MCP/SMP servers are engine-tier capabilities: they live only in
