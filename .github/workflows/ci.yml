@@ -178,3 +178,7 @@ jobs:
       - name: Data specs
         working-directory: semalume-ruby
         run: ruby -Ilib spec/semalume_data_spec.rb
+
+      - name: Token-stream parity specs
+        working-directory: semalume-ruby
+        run: ruby -Ilib spec/semalume_token_parity_spec.rb
