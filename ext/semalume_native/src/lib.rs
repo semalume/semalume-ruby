@@ -119,6 +119,30 @@ impl NativeRuntime {
         Ok(stream.canonical_json())
     }
 
+    fn precompile(&self) -> usize {
+        self.lexicon.precompile()
+    }
+
+    fn tokenize_batch_json(
+        &self,
+        inputs: Vec<String>,
+        entry: Option<String>,
+    ) -> Result<Vec<String>, Error> {
+        let ruby = ruby_handle();
+        let requests: Vec<(&str, Option<&str>, &str)> = inputs
+            .iter()
+            .map(|input| (self.language.as_str(), entry.as_deref(), input.as_str()))
+            .collect();
+        let streams = self
+            .lexicon
+            .tokenize_batch(&requests)
+            .into_iter()
+            .map(|stream| stream.map(|stream| stream.canonical_json()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| runtime_error(&ruby, error))?;
+        Ok(streams)
+    }
+
     fn semantic_stream_json(&self, input: String, entry: Option<String>) -> Result<String, Error> {
         let ruby = ruby_handle();
         let stream = self
@@ -559,6 +583,8 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     let class = module.define_class("Runtime", ruby.class_object())?;
     class.define_singleton_method("new", function!(NativeRuntime::new, 4))?;
     class.define_method("tokenize_json", method!(NativeRuntime::tokenize_json, 2))?;
+    class.define_method("precompile", method!(NativeRuntime::precompile, 0))?;
+    class.define_method("tokenize_batch_json", method!(NativeRuntime::tokenize_batch_json, 2))?;
     class.define_method("semantic_stream_json", method!(NativeRuntime::semantic_stream_json, 2))?;
     class.define_method("render_html", method!(NativeRuntime::render_html, 3))?;
     class.define_method("render_ansi", method!(NativeRuntime::render_ansi, 6))?;
