@@ -101,6 +101,9 @@ jobs:
           (cd pkg && sha256sum *.gem > SHA256SUMS)
           cat pkg/SHA256SUMS
 
+      - name: Verify release artifacts
+        run: ruby .github/scripts/verify_release.rb --local pkg --version "$VERSION"
+
       - name: Attest gem artifacts
         uses: actions/attest-build-provenance@v2
         with:
@@ -153,3 +156,7 @@ jobs:
           else
             gh release create "v${VERSION}" "${assets[@]}" --verify-tag --title "v${VERSION}" --notes "Precompiled platform release ${VERSION}"
           fi
+
+      - name: Verify published release
+        if: ${{ !inputs.draft }}
+        run: ruby .github/scripts/verify_release.rb --published --version "$VERSION"
