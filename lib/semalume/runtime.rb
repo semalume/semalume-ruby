@@ -3,10 +3,10 @@
 require "json"
 
 begin
-  require "semalume/#{RUBY_VERSION.split(".").take(2).join(".")}/semalume_native"
+  require "semalume/semalume_native"
 rescue LoadError
   begin
-    require "semalume/semalume_native"
+    require "semalume/#{RUBY_VERSION.split(".").take(2).join(".")}/semalume_native"
   rescue LoadError
     require "semalume_native"
   end
@@ -35,6 +35,20 @@ module Semalume
     def tokenize(input, entry: nil)
       payload = tokenize_json(input, entry: entry)
       TokenStream.new(JSON.parse(payload), payload)
+    end
+
+    def precompile
+      native_call { @native.precompile }
+    end
+
+    def tokenize_batch_json(inputs, entry: nil)
+      native_call { @native.tokenize_batch_json(inputs, entry || @entry) }
+    end
+
+    def tokenize_batch(inputs, entry: nil)
+      tokenize_batch_json(inputs, entry: entry).map do |payload|
+        TokenStream.new(JSON.parse(payload), payload)
+      end
     end
 
     def semantic_stream_json(input, entry: nil)

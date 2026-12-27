@@ -182,3 +182,7 @@ jobs:
       - name: Token-stream parity specs
         working-directory: semalume-ruby
         run: ruby -Ilib spec/semalume_token_parity_spec.rb
+
+      - name: Runtime precompile and batch specs
+        working-directory: semalume-ruby
+        run: ruby -Ilib spec/semalume_runtime_batch_spec.rb
