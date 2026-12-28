@@ -23,7 +23,7 @@ module Semalume
     ResolvedArtifact = Struct.new(
       :kind, :id, :version, :schema_version, :checksum, :grammar_checksum,
       :source_hash, :embedded, :path, :package_path, :grammar_path,
-      :semantics_path, :theme_path, :formatting_path, :entry,
+      :semantics_path, :compiled_path, :theme_path, :formatting_path, :entry,
       keyword_init: true
     )
     VerifyResult = Struct.new(:ok, :errors, :artifact_count, keyword_init: true) do
@@ -286,7 +286,7 @@ module Semalume
 
         stored_files = {}
         files.each do |role, file|
-          next unless canonical_roles(kind).include?(role)
+          next unless installable_roles(kind).include?(role)
 
           name = canonical_basename(kind, id, role)
           blob = store_blob(name, file["bytes"] || file[:bytes])
@@ -513,13 +513,24 @@ module Semalume
       { "path" => relative, "sha256" => "sha256:#{hex}" }
     end
 
-    def canonical_roles(kind)
+    def required_roles(kind)
       case kind
       when "language" then %w[package grammar semantics]
       when "theme" then %w[theme]
       when "formatting" then %w[formatting]
       else []
       end
+    end
+
+    def optional_roles(kind)
+      case kind
+      when "language" then %w[compiled]
+      else []
+      end
+    end
+
+    def installable_roles(kind)
+      required_roles(kind) + optional_roles(kind)
     end
 
     def canonical_basename(kind, id, role)
@@ -529,6 +540,7 @@ module Semalume
           "package" => "#{id}.package.json",
           "grammar" => "#{id}.parg.json",
           "semantics" => "#{id}.smls.json",
+          "compiled" => "#{id}.compiled.json",
         }.fetch(role) { "#{id}.#{role}.json" }
       when "theme" then "#{id}.smlt.json"
       when "formatting" then "#{id}.smlf.json"
@@ -543,6 +555,7 @@ module Semalume
           "package" => "languages/#{id}/#{id}.package.json",
           "grammar" => "languages/#{id}/#{id}.parg.json",
           "semantics" => "languages/#{id}/#{id}.smls.json",
+          "compiled" => "languages/#{id}/#{id}.compiled.json",
         }.fetch(role) { "languages/#{id}/#{id}.#{role}.json" }
       when "theme" then "themes/#{id}.smlt.json"
       when "formatting" then "formatting/#{id}.smlf.json"
@@ -550,12 +563,16 @@ module Semalume
     end
 
     def materialize!(kind, id, files)
-      canonical_roles(kind).each do |role|
+      installable_roles(kind).each do |role|
         file = files[role]
-        next unless file
+        relative = materialized_relative(kind, id, role)
+        unless file
+          materialized = File.join(root, relative)
+          File.delete(materialized) if File.file?(materialized)
+          next
+        end
 
         bytes = file["bytes"] || file[:bytes]
-        relative = materialized_relative(kind, id, role)
         atomic_write(File.join(root, relative), bytes)
       end
     end
@@ -586,7 +603,7 @@ module Semalume
       id = payload["id"].to_s
       checksum = payload["checksum"]
 
-      canonical_roles(kind).each do |role|
+      required_roles(kind).each do |role|
         file = files[role]
         raise DataError, "#{kind} `#{id}` payload is missing the `#{role}` file" unless file
       end
@@ -609,6 +626,15 @@ module Semalume
         )
         ArtifactVerify.verify_pairing!(semantics, grammar, source: id)
         verify_package_hash!(id, payload["version"], package, checksum, payload["grammar_checksum"])
+        if files["compiled"]
+          plan = parse_payload_json(files["compiled"], "#{id} compiled plan")
+          CompiledPlan.validate(
+            plan, language_id: id,
+            grammar_checksum: payload["grammar_checksum"],
+            semantics_checksum: checksum,
+            source_hash: payload["source_hash"]
+          )
+        end
         embedded = Array(payload["embedded"]).map(&:to_s).sort.uniq
         if embedded.empty?
           direct = {}
@@ -785,6 +811,7 @@ module Semalume
       embedded = entry.embedded.sort.uniq
       embedded = ArtifactVerify.direct_embedded_languages(semantics) if embedded.empty?
       directory = File.join(root, entry.path.empty? ? "languages/#{entry.id}" : entry.path)
+      compiled_path = verify_compiled_entry(entry, semantics_checksum: entry.checksum)
       ResolvedArtifact.new(
         kind: "language", id: entry.id, version: entry.version,
         schema_version: entry.schema_version, checksum: entry.checksum,
@@ -792,8 +819,23 @@ module Semalume
         embedded: embedded, path: directory,
         package_path: File.join(directory, "#{entry.id}.package.json"),
         grammar_path: grammar_path, semantics_path: semantics_path,
+        compiled_path: compiled_path,
         entry: entry
       )
+    end
+
+    def verify_compiled_entry(entry, semantics_checksum:)
+      return nil unless entry.files["compiled"]
+
+      path, bytes = read_materialized(entry, "compiled")
+      plan = parse_cached_json(bytes, "cache language `#{entry.id}` compiled plan")
+      CompiledPlan.validate(
+        plan, language_id: entry.id,
+        grammar_checksum: entry.grammar_checksum,
+        semantics_checksum: semantics_checksum,
+        source_hash: entry.source_hash
+      )
+      path
     end
 
     def verify_theme_entry(entry)
@@ -901,7 +943,7 @@ module Semalume
       case kind
       when "language"
         dir = File.join(root, entry["path"].to_s.empty? ? "languages/#{id}" : entry["path"].to_s)
-        %w[package grammar semantics].each do |role|
+        installable_roles("language").each do |role|
           file = File.join(root, materialized_relative("language", id, role))
           File.delete(file) if File.file?(file)
         end
