@@ -21,6 +21,11 @@ on:
         required: false
         type: string
         default: ""
+      skip_macos_arm_smoke:
+        description: "Skip the macOS ARM64 smoke job when the arm64 runner queue is unavailable"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -40,6 +45,7 @@ jobs:
       version: ${{ inputs.version }}
       draft: ${{ inputs.draft }}
       publish: false
+      skip_macos_arm_smoke: ${{ inputs.skip_macos_arm_smoke }}
     permissions:
       contents: write
       id-token: write

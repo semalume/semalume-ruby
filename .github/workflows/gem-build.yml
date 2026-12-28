@@ -29,6 +29,11 @@ on:
         required: false
         type: boolean
         default: false
+      skip_macos_arm_smoke:
+        description: "Skip the macOS ARM64 smoke job when the arm64 runner queue is unavailable"
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       version:
@@ -43,6 +48,11 @@ on:
         default: false
       publish:
         description: "Publish gems and create the GitHub release"
+        required: false
+        type: boolean
+        default: false
+      skip_macos_arm_smoke:
+        description: "Skip the macOS ARM64 smoke job when the arm64 runner queue is unavailable"
         required: false
         type: boolean
         default: false
@@ -331,8 +341,9 @@ jobs:
 
   smoke-macos-arm:
     name: Smoke test macOS ARM64
+    if: ${{ !inputs.skip_macos_arm_smoke }}
     needs: build
-    runs-on: macos-26
+    runs-on: macos-15
     strategy:
       fail-fast: false
       matrix:
@@ -430,7 +441,6 @@ jobs:
       - source
       - smoke-linux
       - smoke-linux-arm
-      - smoke-macos-arm
       - smoke-macos-intel
       - smoke-windows
       - smoke-windows-arm
