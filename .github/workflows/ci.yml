@@ -186,3 +186,9 @@ jobs:
       - name: Runtime precompile and batch specs
         working-directory: semalume-ruby
         run: ruby -Ilib spec/semalume_runtime_batch_spec.rb
+
+      - name: Full-registry token-stream digest parity
+        working-directory: semalume-ruby
+        env:
+          SEMALUME_PARITY_REQUIRE_ALL: "1"
+        run: ruby -Ilib spec/semalume_token_digest_parity_spec.rb
