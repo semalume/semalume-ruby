@@ -77,7 +77,50 @@ def fixture_embedded_closure(id)
   Semalume::ArtifactVerify.embedded_closure(id, fixture_direct_embedded_map)
 end
 
+def language_provenance(id, version)
+  grammar_value = JSON.parse(language_file_bytes(id, "grammar", version))
+  semantics_value = JSON.parse(language_file_bytes(id, "semantics", version))
+  grammar_checksum = Semalume::CanonicalJSON.checksum(grammar_value, excluded: %w[checksum byte_checksum])
+  source_hash = grammar_value["source_hash"].to_s
+  source_hash = "sha256:#{source_hash}" unless source_hash.start_with?("sha256:")
+  [grammar_checksum, semantics_value["checksum"], source_hash]
+end
+
+def compiled_plan_bytes(id, version: "1.0.0")
+  grammar_checksum, semantics_checksum, source_hash = language_provenance(id, version)
+  plan = {
+    "kind" => "semalume.compiled-plan",
+    "schema_version" => "1.0.0",
+    "plan_format_version" => 1,
+    "codegen_version" => "0.1.0",
+    "main_language" => id,
+    "main_entry" => "root",
+    "sources" => [{
+      "language" => id,
+      "grammar_checksum" => grammar_checksum,
+      "semantics_checksum" => semantics_checksum,
+      "source_hash" => source_hash,
+    }],
+    "char_classes" => [],
+    "languages" => [{
+      "id" => id,
+      "entries" => [{ "name" => "root", "root" => 0, "atoms" => [], "memo_modes" => [] }],
+      "default_entry" => "root",
+      "defaults" => {},
+    }],
+  }
+  plan["checksum"] = Semalume::CanonicalJSON.checksum(plan)
+  Semalume::CanonicalJSON.generate(plan) + "\n"
+end
+
 def language_file_bytes(id, role, version)
+  case role
+  when "compiled"
+    return compiled_plan_bytes(id, version: version)
+  when "package", "grammar", "semantics"
+  else
+    raise "unknown language role #{role.inspect}"
+  end
   bytes = artifact_bytes(
     {
       "package" => "languages/#{id}/#{id}.package.json",
@@ -93,21 +136,17 @@ def language_file_bytes(id, role, version)
   JSON.pretty_generate(value.merge("version" => version)) + "\n"
 end
 
-def language_ref(id, version: "1.0.0")
+def language_ref(id, version: "1.0.0", compiled: false)
   package = language_file_bytes(id, "package", version)
   grammar = language_file_bytes(id, "grammar", version)
   semantics = language_file_bytes(id, "semantics", version)
-  grammar_value = JSON.parse(grammar)
-  semantics_value = JSON.parse(semantics)
-  grammar_checksum = Semalume::CanonicalJSON.checksum(grammar_value, excluded: %w[checksum byte_checksum])
-  source_hash = grammar_value["source_hash"].to_s
-  source_hash = "sha256:#{source_hash}" unless source_hash.start_with?("sha256:")
-  {
+  grammar_checksum, semantics_checksum, source_hash = language_provenance(id, version)
+  ref = {
     "kind" => "language",
     "id" => id,
     "version" => version,
     "schema_version" => "1.0.0",
-    "checksum" => semantics_value["checksum"],
+    "checksum" => semantics_checksum,
     "grammar_checksum" => grammar_checksum,
     "source_hash" => source_hash,
     "embedded" => fixture_embedded_closure(id),
@@ -122,6 +161,12 @@ def language_ref(id, version: "1.0.0")
       "semantics" => sha256_bytes(semantics),
     },
   }
+  if compiled
+    compiled_bytes = language_file_bytes(id, "compiled", version)
+    ref["files"]["compiled"] = "languages/#{id}/#{id}.compiled.json"
+    ref["file_sha256"]["compiled"] = sha256_bytes(compiled_bytes)
+  end
+  ref
 end
 
 def theme_ref(id, version: "1.0.0")
@@ -153,7 +198,7 @@ def formatting_ref(id, version: "1.0.0")
   }
 end
 
-def build_bundle(dir, languages: FIXTURE_LANGUAGES, themes: ["github"], formatting: ["json"])
+def build_bundle(dir, languages: FIXTURE_LANGUAGES, themes: ["github"], formatting: ["json"], compiled: [])
   FileUtils.mkdir_p(dir)
   entries = []
   languages.each do |id|
@@ -165,7 +210,14 @@ def build_bundle(dir, languages: FIXTURE_LANGUAGES, themes: ["github"], formatti
       FileUtils.mkdir_p(File.dirname(dest))
       File.binwrite(dest, artifact_bytes(rel))
     end
-    entries << language_ref(id)
+    compiled_role = compiled.include?(id)
+    if compiled_role
+      rel = "languages/#{id}/#{id}.compiled.json"
+      dest = File.join(dir, rel)
+      FileUtils.mkdir_p(File.dirname(dest))
+      File.binwrite(dest, language_file_bytes(id, "compiled", "1.0.0"))
+    end
+    entries << language_ref(id, compiled: compiled_role)
   end
   themes.each do |id|
     rel = "themes/#{id}.smlt.json"
@@ -199,9 +251,9 @@ def build_bundle(dir, languages: FIXTURE_LANGUAGES, themes: ["github"], formatti
   manifest
 end
 
-def registry_ref(dir, kind, id, version: "1.0.0")
+def registry_ref(dir, kind, id, version: "1.0.0", compiled: false)
   ref = case kind
-        when "language" then language_ref(id, version: version)
+        when "language" then language_ref(id, version: version, compiled: compiled)
         when "theme" then theme_ref(id, version: version)
         when "formatting" then formatting_ref(id, version: version)
         end
@@ -219,14 +271,14 @@ def registry_ref(dir, kind, id, version: "1.0.0")
   ref
 end
 
-def build_registry(dir, extra: [], languages: FIXTURE_LANGUAGES, themes: ["github"], formatting: ["json"])
+def build_registry(dir, extra: [], languages: FIXTURE_LANGUAGES, themes: ["github"], formatting: ["json"], compiled: [])
   FileUtils.mkdir_p(dir)
   specs = []
-  languages.each { |id| specs << ["language", id, "1.0.0"] }
-  themes.each { |id| specs << ["theme", id, "1.0.0"] }
-  formatting.each { |id| specs << ["formatting", id, "1.0.0"] }
-  extra.each { |kind, id, version| specs << [kind, id, version] }
-  artifacts = specs.map { |kind, id, version| registry_ref(dir, kind, id, version: version) }
+  languages.each { |id| specs << ["language", id, "1.0.0", compiled.include?(id)] }
+  themes.each { |id| specs << ["theme", id, "1.0.0", false] }
+  formatting.each { |id| specs << ["formatting", id, "1.0.0", false] }
+  extra.each { |kind, id, version| specs << [kind, id, version, false] }
+  artifacts = specs.map { |kind, id, version, has_compiled| registry_ref(dir, kind, id, version: version, compiled: has_compiled) }
   artifacts.sort_by! { |entry| [entry["kind"], entry["id"], entry["version"]] }
   vocab_bytes = artifact_bytes("vocabulary.json")
   File.binwrite(File.join(dir, "vocabulary.json"), vocab_bytes)
@@ -902,6 +954,78 @@ spec("data lock command, include_embedded false, and SEMALUME_REGISTRY override"
                                 "--cache", File.join(tmp, "cache-compat"))
     check(status == 1, "incompatible registry bundle rejected")
     check(err.include?(Semalume::VERSION) && err.include?("9.0.0"), "compat diagnostic names versions: #{err}")
+  end
+end
+
+spec("installs and verifies optional compiled plan role from bundle and registry") do
+  Dir.mktmpdir("semalume-data-spec") do |tmp|
+    bundle_dir = File.join(tmp, "bundle")
+    build_bundle(bundle_dir, languages: %w[json], compiled: %w[json])
+    cache_dir = File.join(tmp, "cache-bundle")
+    reports = install_bundle_fixture(cache_dir, bundle_dir, %w[json])
+    check(reports.any? { |report| report.id == "json" && report.status == :installed }, "json installed")
+
+    entry = JSON.parse(File.read(File.join(cache_dir, "index.json")))["artifacts"]
+                    .find { |item| item["kind"] == "language" && item["id"] == "json" }
+    compiled_ref = entry["files"]["compiled"]
+    check(compiled_ref, "compiled role recorded in cache index")
+    expected_bytes = language_file_bytes("json", "compiled", "1.0.0")
+    check(compiled_ref["sha256"] == sha256_bytes(expected_bytes), "compiled digest matches plan bytes")
+    check(compiled_ref["path"].start_with?("objects/sha256/"), "compiled blob is content-addressed")
+    blob_path = File.join(cache_dir, compiled_ref["path"])
+    check(File.binread(blob_path) == expected_bytes, "compiled blob bytes preserved")
+    compiled_path = File.join(cache_dir, "languages/json/json.compiled.json")
+    check(File.binread(compiled_path) == expected_bytes, "compiled materialized file present")
+
+    cache = Semalume::Cache.new(cache_dir)
+    resolved = cache.resolve_language("json")
+    check(resolved.compiled_path == compiled_path, "resolved compiled path")
+    legacy_bundle_dir = File.join(tmp, "bundle-legacy")
+    build_bundle(legacy_bundle_dir, languages: %w[json], themes: [], formatting: [])
+    legacy_cache_dir = File.join(tmp, "cache-legacy")
+    install_bundle_fixture(legacy_cache_dir, legacy_bundle_dir, %w[json])
+    legacy_cache = Semalume::Cache.new(legacy_cache_dir)
+    check(legacy_cache.resolve_language("json").compiled_path.nil?, "legacy language has no compiled path")
+    check(legacy_cache.verify.ok?, "legacy cache verify passes without compiled role")
+    check(cache.verify.ok?, "cache verify passes with compiled plan: #{cache.verify.errors.inspect}")
+
+    original = File.binread(compiled_path)
+    File.binwrite(compiled_path, Semalume::CanonicalJSON.generate(JSON.parse(original).merge("codegen_version" => "tampered")) + "\n")
+    expect_error(Semalume::DataChecksumError, "cached file checksum mismatch") { cache.resolve_language("json") }
+    check(!Semalume::Cache.new(cache_dir).verify.ok?, "verify detects tampered compiled plan")
+    File.binwrite(compiled_path, original)
+    check(Semalume::Cache.new(cache_dir).verify.ok?, "cache valid after restoring compiled plan")
+
+    registry_dir = File.join(tmp, "registry")
+    registry_url = build_registry(registry_dir, languages: %w[json], compiled: %w[json])
+    registry_cache = File.join(tmp, "cache-registry")
+    manager = Semalume::DataManager.new(cache_root: registry_cache, registry_url: registry_url)
+    registry_reports = manager.install("json")
+    check(registry_reports.any? { |report| report.id == "json" && report.status == :installed }, "json installed from registry")
+    registry_cache_obj = Semalume::Cache.new(registry_cache)
+    registry_resolved = registry_cache_obj.resolve_language("json")
+    check(registry_resolved.compiled_path == File.join(registry_cache, "languages/json/json.compiled.json"),
+          "registry install resolves compiled path")
+    check(File.binread(registry_resolved.compiled_path) == expected_bytes, "registry install preserves compiled bytes")
+    check(registry_cache_obj.verify.ok?, "registry cache verify passes")
+
+    malformed_dir = File.join(tmp, "bundle-bad-plan")
+    build_bundle(malformed_dir, languages: %w[json], themes: [], formatting: [], compiled: %w[json])
+    plan_path = File.join(malformed_dir, "languages/json/json.compiled.json")
+    plan = JSON.parse(File.read(plan_path))
+    plan["checksum"] = "sha256:#{'0' * 64}"
+    tampered_plan = Semalume::CanonicalJSON.generate(plan) + "\n"
+    File.write(plan_path, tampered_plan)
+    manifest_path = File.join(malformed_dir, "semalume.bundle.json")
+    manifest = JSON.parse(File.read(manifest_path))
+    compiled_entry = manifest["entries"].find { |item| item["kind"] == "language" && item["id"] == "json" }
+    compiled_entry["file_sha256"]["compiled"] = sha256_bytes(tampered_plan)
+    manifest["checksum"] = Semalume::CanonicalJSON.checksum(manifest, excluded: ["checksum"])
+    File.write(manifest_path, Semalume::CanonicalJSON.pretty(manifest))
+    bad_manager = Semalume::DataManager.new(cache_root: File.join(tmp, "cache-bad"), offline: true)
+    expect_error(Semalume::DataChecksumError, "compiled plan checksum mismatch") do
+      bad_manager.install("json", bundle: malformed_dir)
+    end
   end
 end
 

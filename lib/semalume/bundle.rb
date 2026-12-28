@@ -278,6 +278,25 @@ module Semalume
                                      source: "#{entry.id} grammar")
       ArtifactVerify.verify_pairing!(semantics, grammar, source: entry.id)
       verify_package!(entry, package)
+      verify_compiled_plan!(entry, payload_files)
+    end
+
+    def verify_compiled_plan!(entry, payload_files)
+      return unless payload_files["compiled"]
+
+      unless entry.file_sha256["compiled"]
+        raise DataError,
+              "bundle language `#{entry.id}` compiled plan is missing `file_sha256.compiled`"
+      end
+
+      text = payload_text(payload_files, "compiled", nil)
+      plan = DataSupport.parse_json_object!(text, "#{entry.id} compiled plan")
+      CompiledPlan.validate(
+        plan, language_id: entry.id,
+        grammar_checksum: entry.grammar_checksum,
+        semantics_checksum: entry.checksum,
+        source_hash: entry.source_hash
+      )
     end
 
     def verify_package!(entry, package)

@@ -61,6 +61,7 @@ module Semalume
   autoload :Semver, "semalume/semver"
   autoload :DataSupport, "semalume/data_support"
   autoload :ArtifactVerify, "semalume/artifact_verify"
+  autoload :CompiledPlan, "semalume/compiled_plan"
   autoload :DataRef, "semalume/collection"
   autoload :CollectionResolution, "semalume/collection"
   autoload :Collection, "semalume/collection"

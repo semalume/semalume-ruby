@@ -78,6 +78,7 @@ Cache root resolution order: `$SEMALUME_CACHE` â†’ `$XDG_CACHE_HOME/semalume` â†
   languages/<id>/<id>.package.json
   languages/<id>/<id>.parg.json
   languages/<id>/<id>.smls.json
+  languages/<id>/<id>.compiled.json   # optional compiled plan role
   themes/<id>.smlt.json
   formatting/<id>.smlf.json
   vocabulary.json
@@ -85,7 +86,11 @@ Cache root resolution order: `$SEMALUME_CACHE` â†’ `$XDG_CACHE_HOME/semalume` â†
 
 Writes are atomic (temp file + rename) and guarded by a `<cache>/.lock` flock. `verify`
 recomputes every blob's byte sha256 and every artifact's canonical checksum; stale or
-tampered artifacts are rejected and never used.
+tampered artifacts are rejected and never used. Language artifacts may carry an optional
+`compiled` file role (`<id>.compiled.json`, canonical `semalume.compiled-plan`); when
+present its blob digest, plan checksum, schema/format version, language membership and
+artifact provenance are verified, and the resolved path is exposed as
+`ResolvedArtifact#compiled_path`. Legacy bundles/registries without the role remain valid.
 
 ### `semalume data` CLI
 

@@ -302,12 +302,16 @@ module Semalume
     end
 
     def registry_payload(registry, ref)
-      roles = canonical_roles(ref.kind)
+      roles = declared_roles(ref)
       files = {}
       roles.each do |role|
         basename = canonical_basename(ref.kind, ref.id, role)
         url = registry_role_url(registry, ref, role, basename)
         expected_sha = ref.file_sha256[role]
+        if role == "compiled" && !expected_sha
+          raise DataError,
+                "registry artifact #{ref.kind} `#{ref.id}` #{ref.version} compiled plan is missing `file_sha256.compiled`"
+        end
         bytes = fetch_bytes_with_mirrors(registry, url, expected_sha: expected_sha)
         files[role] = { "name" => basename, "bytes" => bytes }
       end
@@ -353,6 +357,23 @@ module Semalume
       end
     end
 
+    def optional_roles(kind)
+      case kind
+      when "language" then %w[compiled]
+      else []
+      end
+    end
+
+    def role_declared?(ref, role)
+      ref.files.key?(role) || ref.file_sha256.key?(role) || ref.urls.key?(role)
+    end
+
+    def declared_roles(ref)
+      required = canonical_roles(ref.kind)
+      optional = optional_roles(ref.kind).select { |role| role_declared?(ref, role) }
+      required + optional
+    end
+
     def canonical_basename(kind, id, role)
       case kind
       when "language"
@@ -360,6 +381,7 @@ module Semalume
           "package" => "#{id}.package.json",
           "grammar" => "#{id}.parg.json",
           "semantics" => "#{id}.smls.json",
+          "compiled" => "#{id}.compiled.json",
         }.fetch(role)
       when "theme" then "#{id}.smlt.json"
       when "formatting" then "#{id}.smlf.json"
@@ -373,7 +395,12 @@ module Semalume
       end
       return nil unless entry
 
-      cache.resolve(ref.kind, ref.id, version: ref.version)
+      artifact = cache.resolve(ref.kind, ref.id, version: ref.version)
+      if ref.kind == "language"
+        wants_compiled = role_declared?(ref, "compiled")
+        return nil if artifact.compiled_path.nil? == wants_compiled
+      end
+      artifact
     rescue DataError
       nil
     end
@@ -418,13 +445,17 @@ module Semalume
           entry.version == payload["version"] && entry.checksum == payload["checksum"]
       end
       if existing
+        wants_compiled = payload["kind"] == "language" && payload.fetch("files", {}).key?("compiled")
+        role_matches = payload["kind"] != "language" || existing.files.key?("compiled") == wants_compiled
         begin
-          cache.resolve(existing.kind, existing.id, version: existing.version)
-          reports = [Report.new(kind: payload["kind"], id: payload["id"], version: payload["version"],
-                                checksum: payload["checksum"], status: :already_installed)]
-          embedded = payload["embedded"]
-          reports.concat(install_bundle_embedded(bundle, embedded, visited)) if payload["kind"] == "language"
-          return reports
+          if role_matches
+            cache.resolve(existing.kind, existing.id, version: existing.version)
+            reports = [Report.new(kind: payload["kind"], id: payload["id"], version: payload["version"],
+                                  checksum: payload["checksum"], status: :already_installed)]
+            embedded = payload["embedded"]
+            reports.concat(install_bundle_embedded(bundle, embedded, visited)) if payload["kind"] == "language"
+            return reports
+          end
         rescue DataError
           # reinstall below
         end
