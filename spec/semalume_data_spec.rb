@@ -104,9 +104,22 @@ def compiled_plan_bytes(id, version: "1.0.0")
     "char_classes" => [],
     "languages" => [{
       "id" => id,
-      "entries" => [{ "name" => "root", "root" => 0, "atoms" => [], "memo_modes" => [] }],
+      "entries" => [{
+        "name" => "root",
+        "root" => 0,
+        "atoms" => [{ "Str" => "x" }],
+        "memo_modes" => [],
+      }],
       "default_entry" => "root",
-      "defaults" => {},
+      "defaults" => {
+        "role" => "text",
+        "whitespace_role" => "whitespace",
+        "unparsed_role" => "unparsed",
+        "invalid_role" => "invalid",
+        "modifiers" => [],
+      },
+      "bindings" => [],
+      "embeds" => [],
     }],
   }
   plan["checksum"] = Semalume::CanonicalJSON.checksum(plan)
@@ -1026,6 +1039,30 @@ spec("installs and verifies optional compiled plan role from bundle and registry
     expect_error(Semalume::DataChecksumError, "compiled plan checksum mismatch") do
       bad_manager.install("json", bundle: malformed_dir)
     end
+  end
+end
+
+spec("runtime accepts verified compiled plan JSON and rejects invalid plans") do
+  grammar_json = artifact_bytes("languages/json/json.parg.json").force_encoding(Encoding::UTF_8)
+  semantics_json = artifact_bytes("languages/json/json.smls.json").force_encoding(Encoding::UTF_8)
+  plan_json = compiled_plan_bytes("json")
+  runtime = Semalume::Runtime.new(
+    grammar_json: grammar_json,
+    classification_json: semantics_json,
+    language: "json",
+    compiled_plan_json: plan_json
+  )
+  stream = runtime.tokenize("x")
+  check(stream.tokens.length == 1, "compiled plan tokenizes its grammar")
+  bad_plan = JSON.parse(plan_json)
+  bad_plan["main_language"] = "other"
+  expect_error(StandardError) do
+    Semalume::Runtime.new(
+      grammar_json: grammar_json,
+      classification_json: semantics_json,
+      language: "json",
+      compiled_plan_json: Semalume::CanonicalJSON.generate(bad_plan)
+    )
   end
 end
 

@@ -155,16 +155,20 @@ module Semalume
           nested = @languages[nested_id]
           next unless nested
 
-          {
+          entry = {
             "language" => nested_id,
             "grammar_json" => File.read(File.join(nested.directory, "#{nested_id}.parg.json")),
             "classification_json" => File.read(File.join(nested.directory, "#{nested_id}.smls.json"))
           }
+          compiled = Catalog.compiled_plan_json(nested.directory, nested_id)
+          entry["compiled_plan_json"] = compiled if compiled
+          entry
         end.compact
         ArtifactSet.publish(
           language: id,
           grammar_json: File.read(File.join(info.directory, "#{id}.parg.json")),
           classification_json: File.read(File.join(info.directory, "#{id}.smls.json")),
+          compiled_plan_json: Catalog.compiled_plan_json(info.directory, id),
           entry: info.default_entry,
           embedded: embedded,
           theme_json: theme && theme_json(theme),
@@ -180,15 +184,19 @@ module Semalume
           nested = @languages[nested_id]
           next unless nested
 
-          {
+          entry = {
             "language" => nested_id,
             "grammar_json" => File.read(File.join(nested.directory, "#{nested_id}.parg.json")),
             "classification_json" => File.read(File.join(nested.directory, "#{nested_id}.smls.json"))
           }
+          compiled = Catalog.compiled_plan_json(nested.directory, nested_id)
+          entry["compiled_plan_json"] = compiled if compiled
+          entry
         end.compact
         Semalume::Runtime.new(
           grammar_json: File.read(File.join(info.directory, "#{id}.parg.json")),
           classification_json: File.read(File.join(info.directory, "#{id}.smls.json")),
+          compiled_plan_json: Catalog.compiled_plan_json(info.directory, id),
           language: id,
           entry: info.default_entry,
           embedded: embedded
@@ -399,6 +407,11 @@ module Semalume
         default_entry: package["default_entry"],
         directory: directory
       )
+    end
+
+    def self.compiled_plan_json(directory, id)
+      path = File.join(directory, "#{id}.compiled.json")
+      File.file?(path) ? File.read(path) : nil
     end
 
     def initialize(data_dir: nil, vocabulary_path: nil, collection: nil, lockfile: nil,
@@ -679,15 +692,19 @@ module Semalume
         nested = languages[nested_id]
         next unless nested
 
-        {
+        entry = {
           "language" => nested_id,
           "grammar_json" => File.read(File.join(nested.directory, "#{nested_id}.parg.json")),
           "classification_json" => File.read(File.join(nested.directory, "#{nested_id}.smls.json")),
         }
+        compiled = Catalog.compiled_plan_json(nested.directory, nested_id)
+        entry["compiled_plan_json"] = compiled if compiled
+        entry
       end.compact
       Semalume::Runtime.new(
         grammar_json: File.read(File.join(info.directory, "#{id}.parg.json")),
         classification_json: File.read(File.join(info.directory, "#{id}.smls.json")),
+        compiled_plan_json: Catalog.compiled_plan_json(info.directory, id),
         language: id,
         entry: info.default_entry,
         embedded: embedded

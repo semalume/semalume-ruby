@@ -19,12 +19,15 @@ module Semalume
   class Runtime
     attr_reader :language, :entry
 
-    def initialize(grammar_json:, classification_json:, language: nil, entry: nil, embedded: [])
+    def initialize(grammar_json:, classification_json:, language: nil, entry: nil, embedded: [],
+                   compiled_plan_json: nil)
       @language = language || JSON.parse(classification_json)["language"]
       @entry = entry
       embedded_payload = embedded.empty? ? nil : JSON.generate(embedded)
       @native = native_call do
-        SemalumeNative::Runtime.new(grammar_json, classification_json, @language, embedded_payload)
+        SemalumeNative::Runtime.new(
+          grammar_json, classification_json, @language, embedded_payload, compiled_plan_json
+        )
       end
     end
 

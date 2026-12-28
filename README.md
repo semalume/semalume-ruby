@@ -16,6 +16,9 @@ theme = File.read("build/artifacts/themes/example-flavor.smlt.json")
 vocabulary = File.read("grammars/vocabulary/semalume-vocabulary.json")
 
 runtime = Semalume::Runtime.new(grammar_json: grammar, classification_json: semantics)
+# Optional canonical compiled plan for the shared compiled backend:
+# Semalume::Runtime.new(grammar_json: grammar, classification_json: semantics,
+#                      compiled_plan_json: File.read("build/artifacts/languages/json/json.compiled.json"))
 stream = runtime.tokenize('{"a": [1, true]}')
 stream.tokens.each { |token| puts "#{token.role}: #{token.offset},#{token.length}" }
 
@@ -54,7 +57,8 @@ remain available for callers that need the canonical JSON payload.
 
 `Semalume::Catalog` resolves languages (id, alias, filename glob, MIME type) and
 themes from a compiled data directory (`build/artifacts` layout), loads embedded
-language closures, caches runtimes, and renders scoped theme CSS:
+language closures, loads optional sibling `<id>.compiled.json` compiled plans,
+caches runtimes, and renders scoped theme CSS:
 
 ```ruby
 catalog = Semalume::Catalog.new(data_dir: "build/artifacts")
