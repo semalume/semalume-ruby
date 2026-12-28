@@ -332,7 +332,7 @@ jobs:
   smoke-macos-arm:
     name: Smoke test macOS ARM64
     needs: build
-    runs-on: macos-15
+    runs-on: macos-26
     strategy:
       fail-fast: false
       matrix:
