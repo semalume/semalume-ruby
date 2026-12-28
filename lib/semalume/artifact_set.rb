@@ -22,29 +22,35 @@ module Semalume
   #   Ractor.new(set) { |set| set.tokenize('{"a": 1}') }
   class ArtifactSet
     attr_reader :language, :entry, :grammar_json, :classification_json,
-                :theme_json, :vocabulary_json
+                :compiled_plan_json, :theme_json, :vocabulary_json
 
     # `publish` names the constructor for the main-Ractor loading path: the
     # data is materialised and frozen here, then the set is handed to workers.
     def self.publish(language:, grammar_json:, classification_json:, entry: nil,
-                     embedded: [], theme_json: nil, vocabulary_json: nil)
+                     embedded: [], compiled_plan_json: nil, theme_json: nil, vocabulary_json: nil)
       new(language: language, grammar_json: grammar_json,
           classification_json: classification_json, entry: entry,
-          embedded: embedded, theme_json: theme_json, vocabulary_json: vocabulary_json)
+          embedded: embedded, compiled_plan_json: compiled_plan_json,
+          theme_json: theme_json, vocabulary_json: vocabulary_json)
     end
 
     def initialize(language:, grammar_json:, classification_json:, entry: nil,
-                   embedded: [], theme_json: nil, vocabulary_json: nil)
+                   embedded: [], compiled_plan_json: nil, theme_json: nil, vocabulary_json: nil)
       @language = language.to_s
       @grammar_json = grammar_json
       @classification_json = classification_json
+      @compiled_plan_json = compiled_plan_json.nil? ? nil : compiled_plan_json
       @entry = entry.nil? ? nil : entry.to_s
       @embedded = embedded.map do |item|
-        {
+        entry = {
           "language" => item.fetch("language").to_s,
           "grammar_json" => item.fetch("grammar_json"),
           "classification_json" => item.fetch("classification_json"),
         }
+        if item["compiled_plan_json"]
+          entry["compiled_plan_json"] = item["compiled_plan_json"]
+        end
+        entry
       end
       @theme_json = theme_json.nil? ? nil : theme_json
       @vocabulary_json = vocabulary_json.nil? ? nil : vocabulary_json
@@ -66,6 +72,7 @@ module Semalume
       runtimes[[object_id, @language, @entry]] ||= Semalume::Runtime.new(
         grammar_json: @grammar_json,
         classification_json: @classification_json,
+        compiled_plan_json: @compiled_plan_json,
         language: @language,
         entry: @entry,
         embedded: @embedded.empty? ? [] : @embedded

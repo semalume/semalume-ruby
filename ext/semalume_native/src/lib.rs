@@ -8,7 +8,8 @@ use semalume::present::{
     render_presentation_json, StyleContext,
 };
 use semalume::semtokens;
-use semalume::{cst, serialize, AppearanceProfile, Lexicon, PositionEncoding, ThemeArtifact, Vocabulary};
+use semalume::compiled::CompiledPlan;
+use semalume::{cst, serialize, AppearanceProfile, Lexicon, PositionEncoding, SemalumeError, ThemeArtifact, Vocabulary};
 use serde_json::Value;
 
 extern "C" {
@@ -61,6 +62,18 @@ fn load_style(
     Ok((theme, vocabulary, profile))
 }
 
+fn load_compiled_plan_json(
+    lexicon: &mut Lexicon,
+    json: &str,
+) -> Result<(), SemalumeError> {
+    let plan = CompiledPlan::from_json(json).map_err(|detail| SemalumeError::InvalidManifest {
+        kind: "semalume.compiled-plan".to_string(),
+        detail,
+    })?;
+    lexicon.register_compiled_plan(plan);
+    Ok(())
+}
+
 fn load_embedded(
     lexicon: &mut Lexicon,
     embedded_json: Option<&str>,
@@ -86,6 +99,11 @@ fn load_embedded(
         if !language.is_empty() {
             lexicon.load_language_from_json(language, grammar_json, classification_json)?;
         }
+        if let Some(compiled) = entry.get("compiled_plan_json").and_then(Value::as_str) {
+            if !compiled.trim().is_empty() {
+                load_compiled_plan_json(lexicon, compiled)?;
+            }
+        }
     }
     Ok(())
 }
@@ -102,10 +120,17 @@ impl NativeRuntime {
         classification_json: String,
         language: Option<String>,
         embedded_json: Option<String>,
+        compiled_plan_json: Option<String>,
     ) -> Result<Self, Error> {
         let ruby = ruby_handle();
         let (mut lexicon, language) =
             load(&grammar_json, &classification_json, language).map_err(|error| runtime_error(&ruby, error))?;
+        if let Some(compiled) = compiled_plan_json.as_deref() {
+            if !compiled.trim().is_empty() {
+                load_compiled_plan_json(&mut lexicon, compiled)
+                    .map_err(|error| runtime_error(&ruby, error))?;
+            }
+        }
         load_embedded(&mut lexicon, embedded_json.as_deref()).map_err(|error| runtime_error(&ruby, error))?;
         Ok(Self { lexicon, language })
     }
@@ -581,7 +606,7 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     unsafe { rb_ext_ractor_safe(true) };
     let module = ruby.define_module("SemalumeNative")?;
     let class = module.define_class("Runtime", ruby.class_object())?;
-    class.define_singleton_method("new", function!(NativeRuntime::new, 4))?;
+    class.define_singleton_method("new", function!(NativeRuntime::new, 5))?;
     class.define_method("tokenize_json", method!(NativeRuntime::tokenize_json, 2))?;
     class.define_method("precompile", method!(NativeRuntime::precompile, 0))?;
     class.define_method("tokenize_batch_json", method!(NativeRuntime::tokenize_batch_json, 2))?;

@@ -265,7 +265,7 @@ module SemalumeRactorSpec
     css = SemalumeNative.render_css(theme_json, vocabulary_json, nil)
     ansi = SemalumeNative.render_ansi(grammar_json, classification_json, nil, nil, input,
                                       theme_json, vocabulary_json, "truecolor", nil)
-    direct = SemalumeNative::Runtime.new(grammar_json, classification_json, nil, nil)
+    direct = SemalumeNative::Runtime.new(grammar_json, classification_json, nil, nil, nil)
     direct_outputs = [
       direct.tokenize_json(input, nil),
       direct.semantic_stream_json(input, nil),
