@@ -159,4 +159,6 @@ jobs:
 
       - name: Verify published release
         if: ${{ !inputs.draft }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: ruby .github/scripts/verify_release.rb --published --version "$VERSION"
