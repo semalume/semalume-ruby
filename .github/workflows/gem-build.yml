@@ -159,24 +159,13 @@ jobs:
           base: ${{ env.RB_SYS_DOCK_BASE }}
           rust-toolchain: ${{ env.RB_SYS_DOCK_RUST_TOOLCHAIN }}
 
-      # The cross ruby set: 4.1.0 on every platform except mingw-ucrt.
+      # The cross ruby set: 4.1.0 on every platform including mingw-ucrt.
       # Ruby 4.1 makes rb_len_t 64-bit on 64-bit Windows (NEWS Feature
-      # #22400), so the dock builds the mingw cross rubies with
-      # SIZEOF_RB_LEN_T=8; magnus (0.9.x) passes c_long (32-bit there) for
-      # every length argument and does not compile against that ABI. The
-      # Windows platform gems keep the 3.3-4.0 binaries and Ruby 4.1 on
-      # Windows runs the pure-Ruby engine. Restore 4.1.0 for mingw once
-      # magnus carries rb_len_t.
+      # #22400); magnus 0.9.5 carries rb_len_t for the Ruby 4.1 ABI, so the
+      # dock builds the mingw cross rubies with SIZEOF_RB_LEN_T=8.
       - name: Name the cross ruby set for this platform
         id: rubies
-        env:
-          PLATFORM: ${{ matrix.ruby-platform }}
-        run: |
-          if [[ "$PLATFORM" == *mingw* ]]; then
-            echo "ruby_cc_version=4.0.7:3.4.11:3.3.12" >> "$GITHUB_OUTPUT"
-          else
-            echo "ruby_cc_version=4.1.0:4.0.7:3.4.11:3.3.12" >> "$GITHUB_OUTPUT"
-          fi
+        run: echo "ruby_cc_version=4.1.0:4.0.7:3.4.11:3.3.12" >> "$GITHUB_OUTPUT"
 
       # Pass the ruby set via RUBY_CC_VERSION, which rb-sys-dock reads directly
       # when --ruby-versions is omitted (the resolver would consult the
@@ -394,12 +383,16 @@ jobs:
     name: Smoke test Windows x64
     needs: build
     runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby-version: ["3.4", "4.1"]
     steps:
       - uses: actions/checkout@v4
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.4"
+          ruby-version: ${{ matrix.ruby-version }}
 
       - uses: actions/download-artifact@v4
         with:
@@ -415,12 +408,16 @@ jobs:
     name: Smoke test Windows ARM64
     needs: build
     runs-on: windows-11-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        ruby-version: ["3.4", "4.1"]
     steps:
       - uses: actions/checkout@v4
 
       - uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.4"
+          ruby-version: ${{ matrix.ruby-version }}
 
       - uses: actions/download-artifact@v4
         with:
