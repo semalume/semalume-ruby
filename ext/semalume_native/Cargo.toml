@@ -9,7 +9,7 @@ license = "BSD-2-Clause"
 crate-type = ["cdylib"]
 
 [dependencies]
-magnus = "0.9"
+magnus = "0.9.5"
 # magnus pulls rb-sys with default-features = false; this direct dependency
 # restores rb-sys's default stable-api-compiled-fallback feature needed for
 # Ruby 4.1 preview headers in the cross-gem image.
