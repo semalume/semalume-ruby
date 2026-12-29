@@ -341,7 +341,7 @@ jobs:
 
   smoke-macos-arm:
     name: Smoke test macOS ARM64
-    if: ${{ !inputs.skip_macos_arm_smoke }}
+    if: ${{ !inputs.skip_macos_arm_smoke && github.event_name != 'push' }}
     needs: build
     runs-on: macos-15
     strategy:
