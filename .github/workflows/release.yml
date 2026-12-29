@@ -58,7 +58,7 @@ jobs:
     runs-on: ubuntu-22.04
     permissions:
       contents: write
-      actions: read
+      actions: write
       id-token: write
       attestations: write
     env:
@@ -168,3 +168,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ruby .github/scripts/verify_release.rb --published --version "$VERSION"
+
+      - name: Prune superseded rb-sys-dock caches
+        if: ${{ !inputs.draft }}
+        uses: ./.github/actions/prune-caches
+        with:
+          key-prefix: rb-sys-dock-

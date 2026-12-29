@@ -444,6 +444,7 @@ jobs:
     runs-on: ubuntu-22.04
     permissions:
       contents: write
+      actions: write
       id-token: write
       attestations: write
     env:
@@ -534,3 +535,9 @@ jobs:
           else
             gh release create "v${VERSION}" "${assets[@]}" --verify-tag --title "v${VERSION}" --notes "Precompiled platform release ${VERSION}"
           fi
+
+      - name: Prune superseded rb-sys-dock caches
+        if: ${{ !inputs.draft }}
+        uses: ./.github/actions/prune-caches
+        with:
+          key-prefix: rb-sys-dock-

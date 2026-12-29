@@ -1,0 +1,63 @@
+name: Prune superseded caches
+description: Keep the newest cache per cache-key prefix and delete older generations.
+
+inputs:
+  key-prefix:
+    description: Cache key prefix to prune (for example rb-sys-dock-)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Delete older cache generations
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CACHE_PREFIX: ${{ inputs.key-prefix }}
+      run: |
+        set -euo pipefail
+        python3 - <<'PY'
+        import json
+        import os
+        import re
+        import subprocess
+
+        repo = os.environ["GITHUB_REPOSITORY"]
+        prefix = os.environ["CACHE_PREFIX"]
+        output = subprocess.check_output(
+            [
+                "gh", "cache", "list",
+                "--repo", repo,
+                "--key", prefix,
+                "--limit", "200",
+                "--json", "id,key,createdAt",
+            ],
+            text=True,
+        )
+        caches = json.loads(output)
+        generations = {}
+        pattern = re.compile(r"^(.*)-[0-9a-f]{64}$")
+        for cache in caches:
+            match = pattern.match(cache["key"])
+            if not match:
+                continue
+            generations.setdefault(match.group(1), []).append(cache)
+        removed = 0
+        for generation in sorted(generations):
+            entries = sorted(
+                generations[generation],
+                key=lambda cache: cache["createdAt"],
+                reverse=True,
+            )
+            for stale in entries[1:]:
+                print(f"Deleting stale cache {stale['key']} ({stale['id']})")
+                subprocess.run(
+                    [
+                        "gh", "cache", "delete", str(stale["id"]),
+                        "--repo", repo, "--confirm",
+                    ],
+                    check=True,
+                )
+                removed += 1
+        print(f"pruned {removed} stale cache(s) for prefix {prefix}")
+        PY
