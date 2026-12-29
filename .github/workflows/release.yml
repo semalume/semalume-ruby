@@ -48,6 +48,7 @@ jobs:
       skip_macos_arm_smoke: ${{ inputs.skip_macos_arm_smoke }}
     permissions:
       contents: write
+      actions: write
       id-token: write
       attestations: write
 
