@@ -538,6 +538,7 @@ jobs:
 
       - name: Prune superseded rb-sys-dock caches
         if: ${{ !inputs.draft }}
+        continue-on-error: true
         uses: ./.github/actions/prune-caches
         with:
           key-prefix: rb-sys-dock-

@@ -54,7 +54,7 @@ runs:
                 subprocess.run(
                     [
                         "gh", "cache", "delete", str(stale["id"]),
-                        "--repo", repo, "--confirm",
+                        "--repo", repo,
                     ],
                     check=True,
                 )
