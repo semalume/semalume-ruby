@@ -104,9 +104,20 @@ jobs:
 
       # Deterministic gem matrix (the rb-sys platform set minus x64-mingw32);
       # no external matrix fetch, which raw.githubusercontent.com rate-limits.
+      # The platform list is shared with cache pruning so both agree on which
+      # platform a cache generation belongs to.
       - id: matrix
         run: |
-          echo 'result={"supported-ruby-platforms":["arm-linux","arm-linux-musl","aarch64-linux","aarch64-linux-musl","arm64-darwin","x64-mingw-ucrt","aarch64-mingw-ucrt","x86_64-darwin","x86_64-linux","x86_64-linux-musl"]}' >> "$GITHUB_OUTPUT"
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          from pathlib import Path
+          platforms = [
+              line.strip()
+              for line in Path(".github/rb-sys-platforms.txt").read_text().splitlines()
+              if line.strip() and not line.strip().startswith("#")
+          ]
+          print("result=" + json.dumps({"supported-ruby-platforms": platforms}, separators=(",", ":")))
+          PY
 
   data:
     # Canonical data build (grammars/.github/workflows/data-build.yml):
@@ -125,6 +136,11 @@ jobs:
     name: Build native gems
     needs: [ci-data, data]
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -167,6 +183,46 @@ jobs:
         id: rubies
         run: echo "ruby_cc_version=4.1.0:4.0.7:3.4.11:3.3.12" >> "$GITHUB_OUTPUT"
 
+      # Content-address the rb-sys-dock cache from the inputs that determine
+      # the native build (Cargo manifests/lock, ext/ sources, dock image
+      # recipe and image build action, RCD base, Rust toolchain, cross-ruby
+      # set) instead of the commit. oxidize-rb/actions/cross-gem builds its
+      # key as rb-sys-dock-<cache-version>-<platform>-<hashFiles lockfiles>;
+      # its only locally controlled component is cache-version, so the
+      # content token rides there: rcd-1-13-0-v3-c<native-hash>. Non-native
+      # commits reuse the same key; native changes rotate it.
+      - name: Resolve native build cache key
+        id: native-cache
+        env:
+          RUBY_CC_VERSION: ${{ steps.rubies.outputs.ruby_cc_version }}
+          PLATFORM: ${{ matrix.ruby-platform }}
+        run: |
+          set -euo pipefail
+          hash="$(bash .github/scripts/native-cache-key.sh)"
+          cache_version="rcd-1-13-0-v3-c${hash}"
+          key_prefix="rb-sys-dock-${cache_version}-${PLATFORM}-"
+          {
+            echo "content-hash=${hash}"
+            echo "cache-version=${cache_version}"
+            echo "key-prefix=${key_prefix}"
+          } >> "$GITHUB_OUTPUT"
+          echo "native build cache: key-prefix=${key_prefix} content-hash=${hash}"
+
+      - name: Probe native build cache
+        id: cache-probe
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: ${{ steps.native-cache.outputs.key-prefix }}
+          CACHE_LABEL: ${{ matrix.ruby-platform }}
+          CONTENT_HASH: ${{ steps.native-cache.outputs.content-hash }}
+        run: |
+          set -euo pipefail
+          ruby .github/scripts/cache_report.rb probe \
+            --prefix "$CACHE_PREFIX" \
+            --label "$CACHE_LABEL" \
+            --content-hash "$CONTENT_HASH"
+
       # Pass the ruby set via RUBY_CC_VERSION, which rb-sys-dock reads directly
       # when --ruby-versions is omitted (the resolver would consult the
       # rake-compiler-dock map pinned by the installed rb_sys, whose 1.12.0
@@ -177,9 +233,31 @@ jobs:
         id: cross-gem
         with:
           platform: ${{ matrix.ruby-platform }}
-          # Caches from the preview1-image builds carry stale rb-sys artifacts.
-          cache-version: rcd-1-13-0-v3
+          # Content-addressed: bumps only when a native build input changes.
+          # preview1-image builds carry stale rb-sys artifacts.
+          cache-version: ${{ steps.native-cache.outputs.cache-version }}
           cache-save-always: false
+
+      - name: Report native build cache state
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CACHE_PREFIX: ${{ steps.native-cache.outputs.key-prefix }}
+          CACHE_LABEL: ${{ matrix.ruby-platform }}
+          CONTENT_HASH: ${{ steps.native-cache.outputs.content-hash }}
+          CACHE_HIT: ${{ steps.cache-probe.outputs.hit }}
+          CACHE_BEFORE_IDS: ${{ steps.cache-probe.outputs.ids }}
+          CROSS_GEM_RESULT: ${{ steps.cross-gem.outcome }}
+        run: |
+          set -euo pipefail
+          ruby .github/scripts/cache_report.rb post \
+            --prefix "$CACHE_PREFIX" \
+            --label "$CACHE_LABEL" \
+            --content-hash "$CONTENT_HASH" \
+            --hit "$CACHE_HIT" \
+            --before-ids "$CACHE_BEFORE_IDS" \
+            --build-result "$CROSS_GEM_RESULT"
 
       - name: Label glibc gems as -linux-gnu
         id: package-gem
@@ -195,6 +273,28 @@ jobs:
           name: cross-gem-${{ matrix.ruby-platform }}
           path: ${{ steps.package-gem.outputs.gem-path }}
           if-no-files-found: error
+
+  # Every main build can save a new generation when native inputs change;
+  # prune immediately so at most one ~8.7 GiB rb-sys-dock generation stays
+  # resident and the small semalume-build-* data cache is not evicted by the
+  # 10 GiB repository cache quota.
+  prune-caches:
+    name: Prune superseded rb-sys-dock caches
+    needs: build
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prune superseded rb-sys-dock caches
+        continue-on-error: true
+        uses: ./.github/actions/prune-caches
+        with:
+          key-prefix: rb-sys-dock-
+          platforms-file: .github/rb-sys-platforms.txt
 
   stub-x64-mingw32:
     name: Build stub gem (x64-mingw32)
@@ -542,3 +642,4 @@ jobs:
         uses: ./.github/actions/prune-caches
         with:
           key-prefix: rb-sys-dock-
+          platforms-file: .github/rb-sys-platforms.txt

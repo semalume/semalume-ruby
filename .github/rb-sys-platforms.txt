@@ -1,0 +1,13 @@
+# Supported rb-sys-dock cross-build platforms (the gem build matrix minus
+# x64-mingw32, which ships as a lib-only stub). Single source of truth for
+# ci-data's matrix and for pruning superseded per-platform cache generations.
+arm-linux
+arm-linux-musl
+aarch64-linux
+aarch64-linux-musl
+arm64-darwin
+x64-mingw-ucrt
+aarch64-mingw-ucrt
+x86_64-darwin
+x86_64-linux
+x86_64-linux-musl

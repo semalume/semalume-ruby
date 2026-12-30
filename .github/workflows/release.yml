@@ -176,3 +176,4 @@ jobs:
         uses: ./.github/actions/prune-caches
         with:
           key-prefix: rb-sys-dock-
+          platforms-file: .github/rb-sys-platforms.txt

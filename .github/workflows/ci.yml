@@ -83,6 +83,10 @@ jobs:
         working-directory: semalume-ruby
         run: ruby spec/semalume_gem_platform_spec.rb
 
+      - name: Native CI cache specs
+        working-directory: semalume-ruby
+        run: ruby spec/semalume_native_cache_spec.rb
+
       - name: Canonical JSON conformance specs
         working-directory: semalume-ruby
         run: ruby spec/semalume_canonical_spec.rb
