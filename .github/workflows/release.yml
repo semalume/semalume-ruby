@@ -65,20 +65,20 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         if: inputs.build_run_id == ''
         with:
           pattern: cross-gem-*
           merge-multiple: true
           path: pkg/
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         if: inputs.build_run_id != ''
         with:
           pattern: cross-gem-*
@@ -112,12 +112,12 @@ jobs:
         run: ruby .github/scripts/verify_release.rb --local pkg --version "$VERSION"
 
       - name: Attest gem artifacts
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45 # v2
         with:
           subject-path: pkg/*.gem
 
       - name: Configure RubyGems credentials (Trusted Publishing)
-        uses: rubygems/configure-rubygems-credentials@main
+        uses: rubygems/configure-rubygems-credentials@44354d1a44d128dcb972f40e303d154df1d01577 # main
 
       - name: Publish gems
         run: |
