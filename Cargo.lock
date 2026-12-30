@@ -524,8 +524,8 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "semalume"
-version = "0.1.29"
-source = "git+https://github.com/semalume/semalume-rs.git?rev=c42c0cfe81c51c29cd55cc8a7dea9c1cba8b4322#c42c0cfe81c51c29cd55cc8a7dea9c1cba8b4322"
+version = "0.1.31"
+source = "git+https://github.com/semalume/semalume-rs.git?rev=aad8b631f9f997f4bd726dadde0159d711d6b1d1#aad8b631f9f997f4bd726dadde0159d711d6b1d1"
 dependencies = [
  "parsanol",
  "regex",
