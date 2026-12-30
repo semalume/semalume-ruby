@@ -1,11 +1,22 @@
+---
 name: Prune superseded caches
-description: Keep the newest cache per cache-key prefix and delete older generations.
-
+description: >-
+  Keep the newest cache per generation (platform) and delete superseded
+  generations, reporting freed space and repository cache usage.
 inputs:
   key-prefix:
     description: Cache key prefix to prune (for example rb-sys-dock-)
     required: true
-
+  platforms-file:
+    description: >-
+      Newline-separated platform names used to group generations across
+      content-addressed cache-version tokens
+    required: false
+    default: ".github/rb-sys-platforms.txt"
+  quota-bytes:
+    description: Repository Actions cache quota in bytes (default 10 GiB)
+    required: false
+    default: "10737418240"
 runs:
   using: composite
   steps:
@@ -14,50 +25,16 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
         CACHE_PREFIX: ${{ inputs.key-prefix }}
+        PLATFORMS_FILE: ${{ inputs.platforms-file }}
+        QUOTA_BYTES: ${{ inputs.quota-bytes }}
       run: |
         set -euo pipefail
-        python3 - <<'PY'
-        import json
-        import os
-        import re
-        import subprocess
-
-        repo = os.environ["GITHUB_REPOSITORY"]
-        prefix = os.environ["CACHE_PREFIX"]
-        output = subprocess.check_output(
-            [
-                "gh", "cache", "list",
-                "--repo", repo,
-                "--key", prefix,
-                "--limit", "200",
-                "--json", "id,key,createdAt",
-            ],
-            text=True,
+        args=(
+          --repo "$GITHUB_REPOSITORY"
+          --prefix "$CACHE_PREFIX"
+          --quota-bytes "$QUOTA_BYTES"
         )
-        caches = json.loads(output)
-        generations = {}
-        pattern = re.compile(r"^(.*)-[0-9a-f]{64}$")
-        for cache in caches:
-            match = pattern.match(cache["key"])
-            if not match:
-                continue
-            generations.setdefault(match.group(1), []).append(cache)
-        removed = 0
-        for generation in sorted(generations):
-            entries = sorted(
-                generations[generation],
-                key=lambda cache: cache["createdAt"],
-                reverse=True,
-            )
-            for stale in entries[1:]:
-                print(f"Deleting stale cache {stale['key']} ({stale['id']})")
-                subprocess.run(
-                    [
-                        "gh", "cache", "delete", str(stale["id"]),
-                        "--repo", repo,
-                    ],
-                    check=True,
-                )
-                removed += 1
-        print(f"pruned {removed} stale cache(s) for prefix {prefix}")
-        PY
+        if [ -n "$PLATFORMS_FILE" ] && [ -f "$PLATFORMS_FILE" ]; then
+          args+=(--platforms-file "$PLATFORMS_FILE")
+        fi
+        python3 "${{ github.action_path }}/prune_caches.py" "${args[@]}"
