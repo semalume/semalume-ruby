@@ -364,3 +364,26 @@ The compiler side exposes `Semalume::Parser`, `Semalume::Compiler`, `Semalume::P
 The data distribution layer adds `Semalume::Cache`, `Semalume::DataManager`,
 `Semalume::Collection`, `Semalume::Lockfile`, `Semalume::Bundle`, `Semalume::Registry`,
 `Semalume::Semver`, and `Semalume::ArtifactVerify` (also autoloaded).
+
+## Release verification and provenance
+
+Every GitHub release publishes the precompiled platform gems, the source gem,
+`SHA256SUMS`, and an SPDX SBOM when the dependency graph is available, and
+attests each of them with GitHub artifact attestations (Sigstore bundle, SLSA
+build provenance predicate `https://slsa.dev/provenance/v1`). Gems are pushed
+to RubyGems with Trusted Publishing (OIDC). Verify a download before
+installing:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify semalume-<version>-x86_64-linux-gnu.gem --repo semalume/semalume-ruby
+gh attestation verify SHA256SUMS --repo semalume/semalume-ruby
+```
+
+Native gems are cross-compiled in the rb-sys-dock container with Rust pinned
+to 1.100.1 and `SOURCE_DATE_EPOCH=0`; RubyGems package metadata timestamps
+mean the gems are not yet verified bit-reproducible. The data bundle bundled
+into the source gem is built by the attested canonical data build in
+`semalume/grammars` and verified by `install-data-artifact.sh`. See
+`semalume/.github/PROVENANCE.md` for the organization policy, the release
+provenance gate, and the documented limitations.
