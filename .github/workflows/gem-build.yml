@@ -86,6 +86,10 @@ permissions:
 env:
   RB_SYS_DOCK_BASE: "1.13.0"
   RB_SYS_DOCK_RUST_TOOLCHAIN: "1.100.1"
+  # Stable epoch for reproducible metadata where RubyGems/dock tools honor it;
+  # native gem builds are not yet verified bit-reproducible (see
+  # semalume/.github/PROVENANCE.md).
+  SOURCE_DATE_EPOCH: "0"
 
 jobs:
   ci-data:
@@ -580,13 +584,21 @@ jobs:
       - name: Generate release checksums
         run: |
           set -euo pipefail
-          (cd pkg && sha256sum *.gem > SHA256SUMS)
+          (cd pkg && sha256sum -- *.gem > SHA256SUMS)
           cat pkg/SHA256SUMS
 
       - name: Attest gem artifacts
         uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45 # v2
         with:
-          subject-path: pkg/*.gem
+          subject-path: |
+            pkg/*.gem
+            pkg/SHA256SUMS
+
+      - name: Attest the SBOM
+        if: ${{ hashFiles('pkg/*.spdx.json') != '' }}
+        uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45 # v2
+        with:
+          subject-path: pkg/*.spdx.json
 
       - name: Configure RubyGems credentials (Trusted Publishing)
         uses: rubygems/configure-rubygems-credentials@44354d1a44d128dcb972f40e303d154df1d01577 # main
