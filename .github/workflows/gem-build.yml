@@ -123,7 +123,7 @@ jobs:
     # Canonical data build (grammars/.github/workflows/data-build.yml):
     # compiles the registry once and emits the checksummed/signed
     # semalume-data artifact consumed by every gem builder below.
-    uses: semalume/grammars/.github/workflows/data-build.yml@bf80946408b2e9c2ae53caa003bfe081cda8c5f3 # main
+    uses: semalume/grammars/.github/workflows/data-build.yml@fc04dd7135b7d851dcbd418c51530ace4e5ad68c # main
     with:
       ruby_ref: ${{ github.sha }}
       attest: true
