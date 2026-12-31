@@ -131,7 +131,7 @@ jobs:
   data:
     # Canonical data build: the runtime specs consume the same checksummed
     # semalume-data artifact as the gem build and the site snapshot refresh.
-    uses: semalume/grammars/.github/workflows/data-build.yml@fc04dd7135b7d851dcbd418c51530ace4e5ad68c # main
+    uses: semalume/grammars/.github/workflows/data-build.yml@fb3302c96a67fe14bc4d27efbb40afdf3b5f8a7b # main
     with:
       ruby_ref: ${{ github.sha }}
       attest: false
