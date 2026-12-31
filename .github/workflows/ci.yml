@@ -42,7 +42,7 @@ jobs:
           ruby-version: ${{ matrix.ruby-version }}
 
       - name: Install parsanol
-        run: gem install parsanol --no-document -v 1.8.39.0
+        run: gem install parsanol --no-document -v 1.8.41.0
 
       - name: Checkout grammars sibling
         run: git clone --depth 1 https://github.com/semalume/grammars.git "$WORKSPACE/grammars"
@@ -114,7 +114,7 @@ jobs:
         run: git clone --depth 1 https://github.com/semalume/grammars.git "$WORKSPACE/grammars"
 
       - name: Install build gems
-        run: gem install --no-document rb_sys rake rake-compiler && gem install --no-document parsanol -v 1.8.39.0
+        run: gem install --no-document rb_sys rake rake-compiler && gem install --no-document parsanol -v 1.8.41.0
 
       - name: Assert the workspace lock is consistent with the manifests
         working-directory: semalume-ruby
