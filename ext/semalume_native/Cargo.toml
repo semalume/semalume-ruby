@@ -16,5 +16,5 @@ magnus = "0.9.5"
 rb-sys = "0.9"
 # Pinned to a reviewable semalume-rs revision so source builds and packaged
 # releases compile against the same engine error API.
-semalume = { git = "https://github.com/semalume/semalume-rs.git", rev = "11d0b9639132866f6bc0f800f1bc4161d6a76a34" }
+semalume = { git = "https://github.com/semalume/semalume-rs.git", rev = "d46f599b9db703dd7f1d41b84f6a94997c8df41a" }
 serde_json = "1"
